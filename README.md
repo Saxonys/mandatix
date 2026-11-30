@@ -1,6 +1,6 @@
 # Mandatix
 
-[![CI](https://github.com/Saxonys/mandatix/actions/workflows/ci.yml/badge.svg)](https://github.com/Saxonys/mandatix/actions/workflows/ci.yml)
+[![CI](https://github.com/getmandatix/mandatix/actions/workflows/ci.yml/badge.svg)](https://github.com/getmandatix/mandatix/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0D9488)](LICENSE)
 [![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-1-0D9488)](packages/core/package.json)
 [![Network access](https://img.shields.io/badge/network-none-0D9488)](#security-posture)
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: Saxonys/mandatix/packages/action@v0
+      - uses: getmandatix/mandatix/packages/action@v0
 ```
 
 The action writes a redacted JSON report and exposes its path as the `report` output, so
@@ -228,7 +228,7 @@ replace sandboxing, least-privilege tokens, or human judgement.
 - PR comment and job summary in the Action
 - Per-finding ignores with a required reason
 
-Ideas and requests: [open an issue](https://github.com/Saxonys/mandatix/issues/new/choose).
+Ideas and requests: [open an issue](https://github.com/getmandatix/mandatix/issues/new/choose).
 
 ## Repository layout
 
@@ -242,3 +242,5 @@ Ideas and requests: [open an issue](https://github.com/Saxonys/mandatix/issues/n
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE).
+
+Built and maintained by [@Saxonys](https://github.com/Saxonys).

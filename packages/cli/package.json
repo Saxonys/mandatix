@@ -33,9 +33,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Saxonys/mandatix.git",
+    "url": "git+https://github.com/getmandatix/mandatix.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/Saxonys/mandatix#readme",
-  "bugs": "https://github.com/Saxonys/mandatix/issues"
+  "homepage": "https://github.com/getmandatix/mandatix#readme",
+  "bugs": "https://github.com/getmandatix/mandatix/issues"
 }
