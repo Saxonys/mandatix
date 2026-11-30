@@ -1,7 +1,32 @@
 # Contributing
 
-Thanks for helping. Bug reports, new config formats and redaction false positives are
-the most useful contributions right now.
+Mandatix is open source but not open contribution: it doesn't accept pull requests from
+outside the project. Every line is written and maintained in one place, which keeps the
+codebase consistent and its licensing simple.
+
+You're still very welcome to shape it. Most of what improves Mandatix comes from people
+who use it, and none of that needs a pull request.
+
+## How to help
+
+- **Report a bug.** [Open an issue](https://github.com/getmandatix/mandatix/issues/new/choose)
+  with the command you ran, what you expected, and what happened.
+- **Report a false positive or a missed secret.** If redaction scrubbed something harmless,
+  or let something secret-looking through, describe its shape (for example "32 hex
+  characters after `--key`"). Never paste a real secret, even an expired one.
+- **Share a config format.** If your MCP client or manifest isn't recognised, open an
+  issue with a scrubbed sample and where the file lives.
+- **Suggest a rule or feature.** Start a discussion or open an issue describing the
+  problem you're trying to solve.
+- **Found a vulnerability?** Report it privately, as described in [SECURITY.md](SECURITY.md).
+
+If you include a suggested fix in an issue, thank you. It will be read and the change
+written into the codebase directly, rather than merged as-is.
+
+## Forking
+
+Mandatix is licensed under [Apache-2.0](LICENSE), so you're free to fork it and change it
+for your own use. The rest of this file is a guide to the code for that.
 
 ## Setup
 
@@ -35,34 +60,9 @@ packages/core/src
   report.ts    the JSON report shape and its validator
 packages/cli/src
   main.ts      flags, exit codes, output
+  machine.ts   per-user client configs for scan --machine
   sources.ts   finding config files, reading them at a git ref
   format.ts    terminal colours and line formatting
 ```
 
-Core has no I/O. If you need the filesystem, git or the network, the code goes in the CLI.
-
-## Common changes
-
-**A new config format.** Teach `parseConfig` in `parse.ts` to recognise it, add the
-default path to `knownConfigPaths` in `cli/src/sources.ts`, and add a test with a real
-(scrubbed) sample.
-
-**A new policy rule.** Add the id to `RuleId`, the check to `checkServer`, the YAML key
-to `parsePolicy` (unknown keys must still be rejected), a row to the README rule table,
-and tests for both the hit and the miss.
-
-**A new secret format.** Add a pattern to `knownTokens` in `redact.ts` and a case to
-`redact.test.ts`. Also add a harmless lookalike that must _not_ be redacted.
-
-## Style
-
-- Prettier and ESLint settle formatting; don't fight them.
-- Throw the typed errors from `errors.ts`. The CLI turns those into one-line messages
-  and exit code 2, while anything else crashes with a stack trace, as it should.
-- Comments explain _why_. If one explains _what_, rename something instead.
-- Keep dependencies at roughly zero. Core currently depends only on `yaml`.
-
-## Pull requests
-
-Keep them small and focused, with tests. Never paste real secrets into issues, tests or
-fixtures, even expired ones. Use obviously fake values.
+Core has no I/O. Anything that touches the filesystem, git or the network lives in the CLI.

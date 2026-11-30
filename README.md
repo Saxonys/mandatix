@@ -270,6 +270,9 @@ Ideas and requests: [open an issue](https://github.com/getmandatix/mandatix/issu
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE).
+Bug reports, false-positive reports, config samples and ideas are welcome as
+[issues](https://github.com/getmandatix/mandatix/issues/new/choose). Mandatix doesn't
+accept outside pull requests; [CONTRIBUTING.md](CONTRIBUTING.md) explains why and how to
+help instead. Licensed under [Apache-2.0](LICENSE).
 
 Built and maintained by [@Saxonys](https://github.com/Saxonys).
