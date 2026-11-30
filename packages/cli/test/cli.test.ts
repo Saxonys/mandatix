@@ -21,10 +21,14 @@ interface Result {
 }
 
 function runCli(cwd: string, args: string[]): Result {
+    // A FORCE_COLOR left in the caller's shell makes Node warn on stderr when NO_COLOR is
+    // also set, which would break the stderr assertions below.
+    const env = { ...process.env, NO_COLOR: "1" };
+    delete env.FORCE_COLOR;
     const result = spawnSync(process.execPath, ["--conditions=development", cli, ...args], {
         cwd,
         encoding: "utf8",
-        env: { ...process.env, NO_COLOR: "1" },
+        env,
     });
     return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
