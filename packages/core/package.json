@@ -2,6 +2,15 @@
   "name": "@mandatix/core",
   "version": "0.1.0",
   "description": "Parse, redact, diff and policy-check MCP server configs.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-agents",
+    "security",
+    "policy",
+    "drift",
+    "ci"
+  ],
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -14,6 +23,15 @@
   "files": [
     "dist"
   ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "prepack": "tsc -b"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "yaml": "^2.8.0"
   },
