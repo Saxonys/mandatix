@@ -36,6 +36,9 @@ $ npx mandatix diff --base main
 
 The token rotation shows up as two fingerprints: you can see the token changed, but never its value.
 
+**See it on a real pull request:** [getmandatix/mandatix-demo#1](https://github.com/getmandatix/mandatix-demo/pull/1)
+adds a shell server and a plain-http endpoint, and the Mandatix check fails it.
+
 ## Why teams use it
 
 - **Agents get new powers through config, not code.** Code review catches a new
@@ -62,6 +65,19 @@ A tool that reads your agent configs should be boring and easy to audit. This on
 | **License**           | Apache-2.0, including the patent grant.                                           |
 
 Found a gap? See [SECURITY.md](SECURITY.md) for private disclosure.
+
+## Install
+
+Requires Node.js 22.18 or newer. Nothing else.
+
+```sh
+npx mandatix scan                 # run it without installing
+npm install --global mandatix     # or install the `mandatix` command
+npm install --save-dev mandatix   # or pin it per project, then run `npx mandatix`
+```
+
+In CI, use the [GitHub Action](#add-it-to-your-pull-requests) instead. It installs the
+CLI for you.
 
 ## Quick start
 
@@ -128,7 +144,8 @@ jobs:
 ```
 
 The action writes a redacted JSON report and exposes its path as the `report` output, so
-you can archive it as a build artifact or feed it to your own tooling.
+you can archive it as a build artifact or feed it to your own tooling. For a working
+setup to copy, see [mandatix-demo](https://github.com/getmandatix/mandatix-demo).
 
 ### Rolling it out across an organization
 
@@ -194,6 +211,10 @@ Secrets are dropped while the config is parsed, before any diff, output or repor
 - **URLs** lose embedded credentials and secret-looking query params.
 
 ## Using the library
+
+```sh
+npm install @mandatix/core
+```
 
 ```ts
 import { buildSnapshot, diffSnapshots, evaluatePolicy, parseConfig, parsePolicy } from "@mandatix/core";
