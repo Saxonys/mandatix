@@ -100,6 +100,20 @@ describe("inferPackage", () => {
         assert.equal(inferPackage("node", ["server.js"]), null);
     });
 
+    it("sees through the Windows cmd /c wrapper", () => {
+        assert.deepEqual(inferPackage("cmd", ["/c", "npx", "-y", "@playwright/mcp@0.0.40"]), {
+            registry: "npm",
+            name: "@playwright/mcp",
+            version: "0.0.40",
+        });
+        assert.equal(inferPackage("C:\\Windows\\System32\\cmd.exe", ["/C", "npx", "-y", "pkg"])?.name, "pkg");
+        assert.equal(inferPackage("cmd", ["/c", "echo", "hi"]), null);
+    });
+
+    it("handles Windows launcher paths on any OS", () => {
+        assert.equal(inferPackage("C:\\Program Files\\nodejs\\npx.cmd", ["-y", "pkg@1.0.0"])?.version, "1.0.0");
+    });
+
     it("treats ranges and tags as unpinned", () => {
         assert.equal(inferPackage("npx", ["pkg@^1.2.0"])?.version, null);
         assert.equal(inferPackage("npx", ["pkg@latest"])?.version, null);
