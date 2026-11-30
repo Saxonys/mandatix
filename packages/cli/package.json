@@ -1,0 +1,23 @@
+{
+  "name": "mandatix",
+  "version": "0.1.0",
+  "description": "Catch permission drift in MCP and AI agent configs before it merges.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "mandatix": "./dist/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@mandatix/core": "0.1.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Saxonys/mandatix.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/Saxonys/mandatix#readme",
+  "bugs": "https://github.com/Saxonys/mandatix/issues"
+}

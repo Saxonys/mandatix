@@ -1,0 +1,15 @@
+name: False positive or missed secret
+description: Redaction scrubbed something harmless, or let a secret through.
+labels: [redaction]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If a **real secret** got through, report it privately instead (see SECURITY.md).
+  - type: textarea
+    id: value
+    attributes:
+      label: The value's shape
+      description: Describe or fake it, e.g. "32 hex chars after --key". Don't paste the real thing.
+    validations:
+      required: true

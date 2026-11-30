@@ -1,0 +1,210 @@
+import { ConfigParseError } from "./errors.ts";
+import { stripJsonc } from "./jsonc.ts";
+import { inferPackage, parseImageRef, parseNpmSpec, parsePypiSpec } from "./packages.ts";
+import { fingerprintValues, redactArgs, redactUrl } from "./redact.ts";
+import type { PackageRef, Server, Snapshot, Transport } from "./types.ts";
+
+type Json = Record<string, unknown>;
+
+// Accepts the two shapes we see in repos:
+//   client configs  { "mcpServers": {...} } (Claude, Cursor) or { "servers": {...} } (VS Code)
+//   registry manifests  server.json with "packages" and/or "remotes"
+// Everything returned is already redacted.
+export function parseConfig(text: string, source: string): Server[] {
+    const root = parseJson(text, source);
+    const clientServers = root.mcpServers ?? root.servers;
+    if (isObject(clientServers)) {
+        return Object.entries(clientServers).map(([name, raw]) => readClientServer(source, name, raw));
+    }
+    if (Array.isArray(root.packages) || Array.isArray(root.remotes)) {
+        return readManifest(source, root);
+    }
+    throw new ConfigParseError(`${source}: expected "mcpServers", "servers", "packages" or "remotes"`);
+}
+
+export function buildSnapshot(servers: Server[]): Snapshot {
+    return { servers: [...servers].sort((a, b) => a.id.localeCompare(b.id)) };
+}
+
+function readClientServer(source: string, name: string, raw: unknown): Server {
+    const where = `${source}: servers.${name}`;
+    if (!isObject(raw)) {
+        throw new ConfigParseError(`${where} must be an object`);
+    }
+    const url = optionalString(raw.url ?? raw.serverUrl, `${where}.url`);
+    const command = optionalString(raw.command, `${where}.command`);
+    const rawArgs = stringList(raw.args, `${where}.args`);
+    if (!url && !command) {
+        throw new ConfigParseError(`${where} needs a "command" or a "url"`);
+    }
+    return {
+        id: `${source}#${name}`,
+        source,
+        name,
+        transport: readTransport(raw.type, url),
+        command,
+        args: redactArgs(rawArgs),
+        env: fingerprintValues(stringRecord(raw.env, `${where}.env`)),
+        url: url ? redactUrl(url) : null,
+        headers: fingerprintValues(stringRecord(raw.headers, `${where}.headers`)),
+        package: inferPackage(command, rawArgs),
+    };
+}
+
+function readTransport(type: unknown, url: string | null): Transport {
+    if (type === "sse") {
+        return "sse";
+    }
+    return url ? "http" : "stdio";
+}
+
+function readManifest(source: string, root: Json): Server[] {
+    const name = optionalString(root.name, `${source}: name`) ?? "server";
+    const packages = (root.packages ?? []) as unknown[];
+    const remotes = (root.remotes ?? []) as unknown[];
+    const fromPackages = packages.map((raw, index) => readManifestPackage(source, name, raw, index));
+    const fromRemotes = remotes.map((raw, index) => readManifestRemote(source, name, raw, index));
+    return [...fromPackages, ...fromRemotes];
+}
+
+function readManifestPackage(source: string, name: string, raw: unknown, index: number): Server {
+    const where = `${source}: packages[${index}]`;
+    if (!isObject(raw)) {
+        throw new ConfigParseError(`${where} must be an object`);
+    }
+    const identifier = optionalString(raw.identifier, `${where}.identifier`);
+    if (!identifier) {
+        throw new ConfigParseError(`${where}.identifier is required`);
+    }
+    const version = optionalString(raw.version, `${where}.version`);
+    const declaredEnv = namedEntries(raw.environmentVariables, `${where}.environmentVariables`);
+    return {
+        id: `${source}#${name}:package-${index}`,
+        source,
+        name,
+        transport: readManifestTransport(isObject(raw.transport) ? raw.transport.type : undefined),
+        command: null,
+        args: [],
+        env: fingerprintValues(Object.fromEntries(declaredEnv.map((key) => [key, ""]))),
+        url: null,
+        headers: {},
+        package: readRegistryPackage(raw.registryType, identifier, version, where),
+    };
+}
+
+function readManifestTransport(type: unknown): Transport {
+    switch (type) {
+        case "sse":
+            return "sse";
+        case "streamable-http":
+            return "http";
+        default:
+            return "stdio";
+    }
+}
+
+function readRegistryPackage(
+    registryType: unknown,
+    identifier: string,
+    version: string | null,
+    where: string,
+): PackageRef {
+    switch (registryType) {
+        case "npm":
+            return parseNpmSpec(version ? `${identifier}@${version}` : identifier);
+        case "pypi":
+            return parsePypiSpec(version ? `${identifier}==${version}` : identifier);
+        case "oci":
+            return parseImageRef(version ? `${identifier}:${version}` : identifier);
+        default:
+            throw new ConfigParseError(`${where}.registryType "${String(registryType)}" is not supported`);
+    }
+}
+
+function readManifestRemote(source: string, name: string, raw: unknown, index: number): Server {
+    const where = `${source}: remotes[${index}]`;
+    if (!isObject(raw)) {
+        throw new ConfigParseError(`${where} must be an object`);
+    }
+    const url = optionalString(raw.url, `${where}.url`);
+    if (!url) {
+        throw new ConfigParseError(`${where}.url is required`);
+    }
+    const headerNames = namedEntries(raw.headers, `${where}.headers`);
+    return {
+        id: `${source}#${name}:remote-${index}`,
+        source,
+        name,
+        transport: raw.type === "sse" ? "sse" : "http",
+        command: null,
+        args: [],
+        env: {},
+        url: redactUrl(url),
+        headers: fingerprintValues(Object.fromEntries(headerNames.map((key) => [key, ""]))),
+        package: null,
+    };
+}
+
+function parseJson(text: string, source: string): Json {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(stripJsonc(text));
+    } catch (error) {
+        throw new ConfigParseError(`${source}: invalid JSON (${(error as SyntaxError).message})`);
+    }
+    if (!isObject(parsed)) {
+        throw new ConfigParseError(`${source}: top level must be an object`);
+    }
+    return parsed;
+}
+
+function isObject(value: unknown): value is Json {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function optionalString(value: unknown, where: string): string | null {
+    if (value === undefined || value === null) {
+        return null;
+    }
+    if (typeof value !== "string") {
+        throw new ConfigParseError(`${where} must be a string`);
+    }
+    return value;
+}
+
+function stringList(value: unknown, where: string): string[] {
+    if (value === undefined) {
+        return [];
+    }
+    if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+        throw new ConfigParseError(`${where} must be a list of strings`);
+    }
+    return value;
+}
+
+function stringRecord(value: unknown, where: string): Record<string, string> {
+    if (value === undefined) {
+        return {};
+    }
+    if (!isObject(value) || !Object.values(value).every((item) => typeof item === "string")) {
+        throw new ConfigParseError(`${where} must map names to strings`);
+    }
+    return value as Record<string, string>;
+}
+
+// server.json declares env vars and headers as [{ "name": "API_KEY", ... }].
+function namedEntries(value: unknown, where: string): string[] {
+    if (value === undefined) {
+        return [];
+    }
+    if (!Array.isArray(value)) {
+        throw new ConfigParseError(`${where} must be a list`);
+    }
+    return value.map((entry, index) => {
+        const entryName = isObject(entry) ? entry.name : undefined;
+        if (typeof entryName !== "string") {
+            throw new ConfigParseError(`${where}[${index}].name must be a string`);
+        }
+        return entryName;
+    });
+}

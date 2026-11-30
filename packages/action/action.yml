@@ -1,0 +1,40 @@
+name: Mandatix MCP Guard
+description: Flag permission drift in MCP and AI agent configs on every pull request.
+branding:
+  icon: shield
+  color: green
+
+inputs:
+  base:
+    description: Git ref to compare against. Defaults to the PR base branch.
+    default: origin/${{ github.base_ref }}
+  policy:
+    description: Policy file path.
+    default: .mcp-guard.yml
+  version:
+    description: mandatix CLI version.
+    default: "0.1"
+
+outputs:
+  report:
+    description: Path to the redacted JSON report.
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    # Needs actions/checkout with fetch-depth: 0 so the base ref exists locally.
+    - name: Check MCP configs
+      id: check
+      shell: bash
+      env:
+        BASE: ${{ github.base_ref && inputs.base || 'HEAD~1' }}
+        POLICY: ${{ inputs.policy }}
+        VERSION: ${{ inputs.version }}
+        REPO: ${{ github.repository }}
+        REPORT: ${{ runner.temp }}/mandatix-report.json
+      run: |
+        policy_args=()
+        if [ -f "$POLICY" ]; then policy_args=(--policy "$POLICY"); fi
+        echo "report=$REPORT" >> "$GITHUB_OUTPUT"
+        npx --yes "mandatix@$VERSION" diff --base "$BASE" "${policy_args[@]}" --repo "$REPO" --report "$REPORT"

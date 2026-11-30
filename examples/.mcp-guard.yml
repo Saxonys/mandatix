@@ -1,0 +1,18 @@
+version: 1
+
+servers:
+  deny: [shell]
+
+commands:
+  allow: [npx, uvx, docker]
+
+endpoints:
+  allow: ["*.example.com"]
+
+packages:
+  require_pinned: true
+
+env:
+  deny: [AWS_SECRET_ACCESS_KEY]
+
+fail_on: high

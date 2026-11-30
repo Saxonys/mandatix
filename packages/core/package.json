@@ -1,0 +1,27 @@
+{
+  "name": "@mandatix/core",
+  "version": "0.1.0",
+  "description": "Parse, redact, diff and policy-check MCP server configs.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "yaml": "^2.8.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Saxonys/mandatix.git",
+    "directory": "packages/core"
+  },
+  "homepage": "https://github.com/Saxonys/mandatix#readme",
+  "bugs": "https://github.com/Saxonys/mandatix/issues"
+}
