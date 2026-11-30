@@ -7,6 +7,10 @@
 
 **Code review for what your AI agents are allowed to do.**
 
+<p align="center">
+  <img src="docs/demo.gif" alt="mandatix scan --machine listing the MCP servers configured in Claude Code and Cursor, and flagging an unpinned package" width="716">
+</p>
+
 Adding an MCP server is a one-line JSON change. That line can give every agent in your
 company a shell, a new outbound endpoint, or an unpinned package that updates itself
 tomorrow. It usually merges with less scrutiny than a CSS tweak.
@@ -38,6 +42,10 @@ The token rotation shows up as two fingerprints: you can see the token changed, 
 
 **See it on a real pull request:** [getmandatix/mandatix-demo#1](https://github.com/getmandatix/mandatix-demo/pull/1)
 adds a shell server and a plain-http endpoint, and the Mandatix check fails it.
+
+<a href="https://github.com/getmandatix/mandatix-demo/pull/1">
+  <img src="docs/demo-pr.png" alt="The Mandatix GitHub Action failing a pull request that adds a shell server and an insecure endpoint, listing each finding">
+</a>
 
 ## Why teams use it
 
