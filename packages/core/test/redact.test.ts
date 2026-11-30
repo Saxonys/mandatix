@@ -39,6 +39,12 @@ describe("redactArgs", () => {
         assert.equal(result[4], "--verbose");
     });
 
+    it("scrubs secrets inside a shell command passed as one arg", () => {
+        const [command] = redactArgs(["python serve.py --api-key=hunter2 --token hunter2 --port 8080"]);
+        const hidden = `REDACTED_${fingerprint("hunter2")}`;
+        assert.equal(command, `python serve.py --api-key=${hidden} --token ${hidden} --port 8080`);
+    });
+
     it("keeps Windows paths intact", () => {
         assert.deepEqual(redactArgs(["C:\\Users\\me\\repo"]), ["C:\\Users\\me\\repo"]);
     });

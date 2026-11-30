@@ -80,7 +80,13 @@ export function redactUrl(raw: string): string {
 }
 
 // Args are scrubbed in three shapes: "--api-key=abc", "--api-key abc", and bare tokens.
+// An arg with spaces is usually a whole shell command ("bash -c '...'"), so its words
+// get the same treatment one by one.
 export function redactArgs(args: string[]): string[] {
+    return redactWords(args).map((arg) => (/\s/.test(arg) ? redactWords(arg.split(/\s+/)).join(" ") : arg));
+}
+
+function redactWords(args: string[]): string[] {
     const redacted: string[] = [];
     let previous = "";
     for (const arg of args) {
