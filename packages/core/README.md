@@ -12,4 +12,4 @@ const changes = diffSnapshots(before, after);
 const violations = evaluatePolicy(after, parsePolicy(policyText));
 ```
 
-Docs: https://github.com/Saxonys/mandatix
+Docs: https://github.com/getmandatix/mandatix
