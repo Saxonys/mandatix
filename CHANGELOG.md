@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.1
+
+- Repository moved to [getmandatix/mandatix](https://github.com/getmandatix/mandatix);
+  npm links updated
+- Published from CI with npm provenance
+- Fixed the `bin` path format that npm 11 warned about
+
+## 0.1.0
 
 First public version.
 
