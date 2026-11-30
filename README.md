@@ -2,21 +2,66 @@
 
 [![CI](https://github.com/Saxonys/mandatix/actions/workflows/ci.yml/badge.svg)](https://github.com/Saxonys/mandatix/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-0D9488)](LICENSE)
+[![Runtime dependencies](https://img.shields.io/badge/runtime%20deps-1-0D9488)](packages/core/package.json)
+[![Network access](https://img.shields.io/badge/network-none-0D9488)](#security-posture)
 
-Catch permission drift in MCP and AI agent configs before it merges.
+**Code review for what your AI agents are allowed to do.**
 
-When someone adds an MCP server, swaps a command, points a tool at a new endpoint, or
-unpins a package, Mandatix shows it in the PR and checks it against your policy. It only
-reads config files. It never starts servers or proxies agent traffic, and nothing leaves
-your machine.
+Adding an MCP server is a one-line JSON change. That line can give every agent in your
+company a shell, a new outbound endpoint, or an unpinned package that updates itself
+tomorrow. It usually merges with less scrutiny than a CSS tweak.
+
+Mandatix puts those changes in front of a reviewer. It diffs MCP configs on every pull
+request, checks them against a policy you control, and fails the build when an agent's
+reach quietly expands. Secrets are redacted before anything is printed.
 
 ```
-[*] 1 config file(s), 4 server(s)
-[-] server-added       .mcp.json#shell
-[-] endpoint-insecure  .mcp.json#analytics: analytics.example.com is reached over plain http
-[!] package-unpinned   .mcp.json#fetch: package "mcp-server-fetch" is not pinned to an exact version
-[-] 1 change(s), 2 violation(s)
+$ npx mandatix diff --base main
+
+[*] 1 config file(s), 3 server(s)
+[-] server-added         .vscode/mcp.json#shell
+[-] server-added         .vscode/mcp.json#analytics
+[!] package-changed      .vscode/mcp.json#github
+      npm:@modelcontextprotocol/server-github@2025.4.8
+    → npm:@modelcontextprotocol/server-github@unpinned
+[*] env-changed          .vscode/mcp.json#github GITHUB_PERSONAL_ACCESS_TOKEN
+      a3679b1ef42c
+    → eed3b5323dbe
+[-] endpoint-insecure    .vscode/mcp.json#analytics: collector.sketchy-analytics.io is reached over plain http
+[-] endpoint-not-allowed .vscode/mcp.json#analytics: endpoint collector.sketchy-analytics.io is not on the allow list
+[-] server-denied        .vscode/mcp.json#shell: server "shell" is on the deny list
+[-] command-not-allowed  .vscode/mcp.json#shell: command "bash" is not on the allow list
+[-] 5 change(s), 5 violation(s)
 ```
+
+The token rotation shows up as two fingerprints: you can see the token changed, but never its value.
+
+## Why teams use it
+
+- **Agents get new powers through config, not code.** Code review catches a new
+  `exec()` call. It doesn't catch `"command": "bash"` in a JSON file nobody owns.
+- **Supply chain risk lives in `npx -y some-server`.** An unpinned MCP package runs
+  whatever version was published that morning, with the agent's credentials.
+- **Shadow endpoints.** A remote MCP server is an outbound data path. Mandatix makes
+  every new host visible and checks it against an allow list.
+- **Proof for audits.** Every change to agent permissions goes through a PR with a
+  machine-readable report attached, which gives you a review trail without extra process.
+
+## Security posture
+
+A tool that reads your agent configs should be boring and easy to audit. This one is.
+
+|                       |                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------- |
+| **Network access**    | None. No telemetry, no update checks, no uploads.                                 |
+| **Execution**         | Never starts MCP servers or runs config commands. It parses JSON.                 |
+| **Secrets**           | Dropped during parsing, before any diff or output exists ([details](#redaction)). |
+| **Permissions in CI** | `contents: read` only.                                                            |
+| **Dependencies**      | One at runtime (`yaml`). The core is under 1,000 lines of TypeScript.             |
+| **Blocking**          | Advisory by default. You decide what fails the build with `fail_on`.              |
+| **License**           | Apache-2.0, including the patent grant.                                           |
+
+Found a gap? See [SECURITY.md](SECURITY.md) for private disclosure.
 
 ## Quick start
 
@@ -36,9 +81,42 @@ Configs found automatically: `.mcp.json`, `mcp.json`, `.vscode/mcp.json`,
 `.cursor/mcp.json`, `server.json`. Pass paths to check others. Comments and trailing
 commas (JSONC) are fine.
 
+## Add it to your pull requests
+
+```yaml
+# .github/workflows/mcp-guard.yml
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  mcp-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: Saxonys/mandatix/packages/action@v0
+```
+
+The action writes a redacted JSON report and exposes its path as the `report` output, so
+you can archive it as a build artifact or feed it to your own tooling.
+
+### Rolling it out across an organization
+
+1. **Start in report-only mode.** Set `fail_on: high` (the default) and watch a few weeks
+   of PRs before tightening anything.
+2. **Share one policy.** Keep a canonical `.mcp-guard.yml` in a central repo and copy it
+   in, or pass a path with `--policy`.
+3. **Make it required.** With GitHub rulesets, an org admin can require the workflow on
+   every repository without touching each repo.
+4. **Tighten gradually.** Add `servers.allow` and `endpoints.allow` once you know what
+   your teams actually use. Then consider `fail_on: medium`.
+
 ## What gets flagged
 
-**Changes** (only with `diff --base`):
+**Changes** (with `diff --base`):
 
 | Severity | Changes                                                                         |
 | -------- | ------------------------------------------------------------------------------- |
@@ -74,38 +152,19 @@ env: { deny: [AWS_SECRET_ACCESS_KEY] }
 fail_on: high
 ```
 
-Without a policy file you get the defaults: packages must be pinned, remote endpoints must
-use https, and the run fails on `high`.
-
-## GitHub Action
-
-```yaml
-on: pull_request
-
-jobs:
-  mcp-guard:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: Saxonys/mandatix/packages/action@v0
-```
-
-The action writes a redacted report and exposes its path as the `report` output.
+Without a policy file you get sensible defaults: packages must be pinned, remote
+endpoints must use https, and only `high` findings fail the run.
 
 ## Redaction
 
 Secrets are dropped while the config is parsed, before any diff, output or report exists:
 
-- **Env and header values** become a 12-character sha256 fingerprint. You still see
-  _that_ a token changed, never what it was.
-- **Args** like `--api-key=...`, `--token ...`, and bare values that look like tokens
-  (known prefixes such as `ghp_`, `sk-`, `xoxb-`, `AKIA`, or long random strings)
-  become `REDACTED_<fingerprint>`.
-- **URLs** lose embedded credentials and any secret-looking query params.
-
-If you find a value that gets through, please report it privately (see [SECURITY.md](SECURITY.md)).
+- **Env and header values** become a 12-character sha256 fingerprint. You see _that_ a
+  token changed, never what it was.
+- **Args** like `--api-key=...`, `--token ...`, secrets inside shell commands
+  (`bash -c "serve --key=..."`), and bare values that look like tokens (`ghp_`, `sk-`,
+  `xoxb-`, `AKIA`, JWTs, long random strings) become `REDACTED_<fingerprint>`.
+- **URLs** lose embedded credentials and secret-looking query params.
 
 ## Using the library
 
@@ -118,6 +177,32 @@ const changes = diffSnapshots(before, after);
 const violations = evaluatePolicy(after, parsePolicy(policyText));
 ```
 
+## FAQ
+
+**Does it block merges?**
+Only if you make its check required. On its own it reports, and the exit code follows `fail_on`.
+
+**Does it see the tools a server exposes at runtime?**
+No. It reads config files and never starts servers. That limits what it can see, and it's
+also why it's safe to run anywhere.
+
+**What about MCP configs on developer laptops?**
+Point it at them: `mandatix scan ~/.cursor/mcp.json`. Built-in discovery of per-user
+config locations is on the roadmap.
+
+**Is it a security guarantee?**
+No. It's a visibility and review aid. It makes risky changes hard to miss, but it doesn't
+replace sandboxing, least-privilege tokens, or human judgement.
+
+## Roadmap
+
+- Discovery of per-user configs (Cursor, Claude Desktop, VS Code user settings)
+- SARIF output for GitHub code scanning
+- PR comment and job summary in the Action
+- Per-finding ignores with a required reason
+
+Ideas and requests: [open an issue](https://github.com/Saxonys/mandatix/issues/new/choose).
+
 ## Repository layout
 
 | Path              | What                                                |
@@ -126,11 +211,6 @@ const violations = evaluatePolicy(after, parsePolicy(policyText));
 | `packages/cli`    | the `mandatix` command: file discovery, git, output |
 | `packages/action` | GitHub Action wrapper around the CLI                |
 | `examples`        | a sample config and policy that trip several rules  |
-
-## Limitations
-
-Mandatix reads config files. It doesn't start servers, so it can't see the tool list a
-server advertises at runtime. It is a visibility aid, not a security guarantee.
 
 ## Contributing
 
