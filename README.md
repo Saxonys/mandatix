@@ -66,10 +66,37 @@ Found a gap? See [SECURITY.md](SECURITY.md) for private disclosure.
 ## Quick start
 
 ```sh
+npx mandatix scan --machine                # what can the AI tools on THIS laptop reach?
 npx mandatix scan                          # check configs in the current repo
 npx mandatix diff --base origin/main       # also show what changed vs main
 npx mandatix scan --report report.json     # keep a redacted JSON copy
 ```
+
+### Scan your own machine
+
+Most MCP servers never touch git. They live in each developer's editor and desktop
+apps. `scan --machine` finds them:
+
+```
+$ npx mandatix scan --machine
+
+[*] Claude Code  ~/.claude.json      2 server(s)
+[*] Cursor       ~/.cursor/mcp.json  2 server(s)
+[!] package-unpinned     ~/.claude.json#fetch: package "mcp-server-fetch" is not pinned to an exact version
+[+] 0 change(s), 1 violation(s)
+```
+
+| Client         | Location                                                                       |
+| -------------- | ------------------------------------------------------------------------------ |
+| Claude Code    | `~/.claude.json` (global and per-project servers)                              |
+| Claude Desktop | `claude_desktop_config.json` in the app's config folder                        |
+| Cursor         | `~/.cursor/mcp.json`                                                           |
+| VS Code        | `mcp.json` and the `mcp` section of `settings.json` in your user config folder |
+| Windsurf       | `~/.codeium/windsurf/mcp_config.json`                                          |
+| Gemini CLI     | `~/.gemini/settings.json`                                                      |
+
+Only the MCP sections of these files are read. Your home folder shows up as `~` in output
+and reports, so they don't expose your username.
 
 | Exit code | Meaning                                                     |
 | --------- | ----------------------------------------------------------- |
@@ -187,8 +214,8 @@ No. It reads config files and never starts servers. That limits what it can see,
 also why it's safe to run anywhere.
 
 **What about MCP configs on developer laptops?**
-Point it at them: `mandatix scan ~/.cursor/mcp.json`. Built-in discovery of per-user
-config locations is on the roadmap.
+Run `mandatix scan --machine` on the laptop. It checks the per-user configs of Claude
+Code, Claude Desktop, Cursor, VS Code, Windsurf and Gemini CLI against the same policy.
 
 **Is it a security guarantee?**
 No. It's a visibility and review aid. It makes risky changes hard to miss, but it doesn't
@@ -196,7 +223,7 @@ replace sandboxing, least-privilege tokens, or human judgement.
 
 ## Roadmap
 
-- Discovery of per-user configs (Cursor, Claude Desktop, VS Code user settings)
+- Machine baselines, so `--machine` can show what changed since last week
 - SARIF output for GitHub code scanning
 - PR comment and job summary in the Action
 - Per-finding ignores with a required reason

@@ -1,4 +1,4 @@
-import { ConfigParseError } from "./errors.ts";
+import { ConfigParseError, NoServersError } from "./errors.ts";
 import { stripJsonc } from "./jsonc.ts";
 import { inferPackage, parseImageRef, parseNpmSpec, parsePypiSpec } from "./packages.ts";
 import { fingerprintValues, redactArgs, redactUrl } from "./redact.ts";
@@ -6,20 +6,50 @@ import type { PackageRef, Server, Snapshot, Transport } from "./types.ts";
 
 type Json = Record<string, unknown>;
 
-// Accepts the two shapes we see in repos:
-//   client configs  { "mcpServers": {...} } (Claude, Cursor) or { "servers": {...} } (VS Code)
-//   registry manifests  server.json with "packages" and/or "remotes"
+// Accepts every shape we've seen in the wild:
+//   { "mcpServers": {...} }            Claude Desktop, Cursor, Windsurf, Gemini CLI, Claude Code
+//   { "servers": {...} }               VS Code mcp.json
+//   { "mcp": { "servers": {...} } }    VS Code settings.json
+//   { "projects": { "<path>": { "mcpServers": {...} } } }   Claude Code's per-project servers
+//   server.json with "packages" and/or "remotes"            MCP registry manifests
 // Everything returned is already redacted.
 export function parseConfig(text: string, source: string): Server[] {
     const root = parseJson(text, source);
-    const clientServers = root.mcpServers ?? root.servers;
-    if (isObject(clientServers)) {
-        return Object.entries(clientServers).map(([name, raw]) => readClientServer(source, name, raw));
+    const serverMaps = findServerMaps(root);
+    if (serverMaps.length > 0) {
+        return serverMaps.flatMap(([prefix, servers]) =>
+            Object.entries(servers).map(([name, raw]) => readClientServer(source, `${prefix}${name}`, raw)),
+        );
     }
     if (Array.isArray(root.packages) || Array.isArray(root.remotes)) {
         return readManifest(source, root);
     }
-    throw new ConfigParseError(`${source}: expected "mcpServers", "servers", "packages" or "remotes"`);
+    throw new NoServersError(`${source}: expected "mcpServers", "servers", "packages" or "remotes"`);
+}
+
+// Returns [name prefix, server map] pairs. Project servers are prefixed with the
+// project's folder name so two projects can each have a "github" server.
+function findServerMaps(root: Json): [string, Json][] {
+    const maps: [string, Json][] = [];
+    const nested = isObject(root.mcp) ? root.mcp.servers : undefined;
+    for (const candidate of [root.mcpServers, root.servers, nested]) {
+        if (isObject(candidate)) {
+            maps.push(["", candidate]);
+        }
+    }
+    if (!isObject(root.projects)) {
+        return maps;
+    }
+    for (const [project, settings] of Object.entries(root.projects)) {
+        if (isObject(settings) && isObject(settings.mcpServers)) {
+            maps.push([`${projectName(project)}/`, settings.mcpServers]);
+        }
+    }
+    return maps;
+}
+
+function projectName(projectPath: string): string {
+    return projectPath.split(/[\\/]/).filter(Boolean).at(-1) ?? projectPath;
 }
 
 export function buildSnapshot(servers: Server[]): Snapshot {

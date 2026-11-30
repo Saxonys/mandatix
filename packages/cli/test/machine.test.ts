@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import { displayPath, hideHome, listClientConfigs, scanMachine } from "../src/machine.ts";
+
+function writeAt(file: string, content: object | string): void {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
+}
+
+describe("listClientConfigs", () => {
+    it("uses the platform's app config folder", () => {
+        const pick = (platform: NodeJS.Platform, appData?: string): string | undefined =>
+            listClientConfigs({ home: "/home/me", platform, appData, xdgConfig: undefined }).find(
+                (config) => config.client === "Claude Desktop",
+            )?.file;
+
+        assert.equal(
+            pick("darwin"),
+            path.join("/home/me", "Library", "Application Support", "Claude", "claude_desktop_config.json"),
+        );
+        assert.equal(pick("linux"), path.join("/home/me", ".config", "Claude", "claude_desktop_config.json"));
+        assert.equal(pick("win32", "/roaming"), path.join("/roaming", "Claude", "claude_desktop_config.json"));
+    });
+});
+
+describe("displayPath", () => {
+    it("hides the home folder", () => {
+        assert.equal(displayPath(path.join("/home/me", ".cursor", "mcp.json"), "/home/me"), "~/.cursor/mcp.json");
+        assert.equal(displayPath("/etc/mcp.json", "/home/me"), "/etc/mcp.json");
+    });
+});
+
+describe("hideHome", () => {
+    it("replaces the home folder in commands and args, any slash style or case", () => {
+        const server = {
+            id: "a#b",
+            source: "a",
+            name: "b",
+            transport: "stdio" as const,
+            command: "C:\\Users\\Me\\Python\\python.exe",
+            args: ["c:/users/me/tools/server.py", "--verbose"],
+            env: {},
+            url: null,
+            headers: {},
+            package: null,
+        };
+        const hidden = hideHome(server, "C:\\Users\\Me");
+        assert.equal(hidden.command, "~\\Python\\python.exe");
+        assert.deepEqual(hidden.args, ["~/tools/server.py", "--verbose"]);
+    });
+});
+
+describe("scanMachine", () => {
+    let home = "";
+
+    before(() => {
+        home = mkdtempSync(path.join(tmpdir(), "mandatix-home-"));
+    });
+
+    after(() => {
+        rmSync(home, { recursive: true, force: true });
+    });
+
+    it("finds servers across clients and skips settings files with no MCP section", () => {
+        const env = { home, platform: "linux" as const, appData: undefined, xdgConfig: undefined };
+        writeAt(path.join(home, ".cursor", "mcp.json"), {
+            mcpServers: { github: { command: "npx", args: ["-y", "gh-server@1.0.0"] } },
+        });
+        writeAt(path.join(home, ".claude.json"), {
+            numStartups: 12,
+            mcpServers: { fetch: { command: "uvx", args: ["mcp-server-fetch==0.6.2"] } },
+            projects: { "/home/me/work/api": { mcpServers: { db: { url: "https://db.example.com/mcp" } } } },
+        });
+        writeAt(path.join(home, ".gemini", "settings.json"), { theme: "dark" });
+        writeAt(
+            path.join(home, ".config", "Code", "User", "settings.json"),
+            `{ // VS Code allows comments
+               "mcp": { "servers": { "docs": { "url": "https://docs.example.com/mcp" } } },
+            }`,
+        );
+
+        const { snapshot, found } = scanMachine(env);
+
+        assert.deepEqual(
+            found.map((entry) => [entry.client, entry.source, entry.servers]),
+            [
+                ["Claude Code", "~/.claude.json", 2],
+                ["Cursor", "~/.cursor/mcp.json", 1],
+                ["VS Code", "~/.config/Code/User/settings.json", 1],
+            ],
+        );
+        assert.ok(snapshot.servers.some((server) => server.id === "~/.claude.json#api/db"));
+        assert.ok(!JSON.stringify(snapshot).includes(home.replaceAll("\\", "/")));
+    });
+
+    it("still fails loudly on a broken dedicated MCP config", () => {
+        const env = { home, platform: "linux" as const, appData: undefined, xdgConfig: undefined };
+        writeAt(path.join(home, ".cursor", "mcp.json"), "{ not json");
+        assert.throws(() => scanMachine(env), /invalid JSON/);
+    });
+});

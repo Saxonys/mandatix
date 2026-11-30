@@ -6,8 +6,6 @@ import type { Violation } from "./policy.ts";
 import { looksSecret } from "./redact.ts";
 import type { Snapshot } from "./types.ts";
 
-// The only thing that ever leaves the developer's machine. Built from an
-// already-redacted snapshot, so it carries names, fingerprints and policy results.
 export interface Report {
     version: 1;
     repo: string;
@@ -32,8 +30,6 @@ export function buildReport(
     return { version: 1, repo, ref, snapshotHash: hashSnapshot(snapshot), snapshot, changes, violations };
 }
 
-// Server-side gate for incoming reports. Shape problems and anything that still
-// looks like a live credential are rejected instead of stored.
 export function validateReport(payload: unknown): Report {
     if (typeof payload !== "object" || payload === null) {
         throw new ReportError("report must be a JSON object");

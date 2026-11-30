@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { buildSnapshot, parseConfig, type Snapshot } from "@mandatix/core";
 
-// Where MCP configs usually live in a repo. Pass explicit paths to override.
 export const knownConfigPaths = [".mcp.json", "mcp.json", ".vscode/mcp.json", ".cursor/mcp.json", "server.json"];
 
 const missingAtRef = 128;
