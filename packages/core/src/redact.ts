@@ -67,16 +67,21 @@ export function redactUrl(raw: string): string {
         return looksSecret(raw) ? redactValue(raw) : raw;
     }
     const url = new URL(raw);
+    let changed = false;
     if (url.username || url.password) {
         url.username = "";
         url.password = "";
+        changed = true;
     }
     for (const [key, value] of url.searchParams) {
         if (isSecretName(key) || looksSecret(value)) {
             url.searchParams.set(key, redactValue(value));
+            changed = true;
         }
     }
-    return url.toString();
+    // Re-serializing percent-encodes placeholders like "{organization}", so only do it
+    // when something was actually removed.
+    return changed ? url.toString() : raw;
 }
 
 // Args are scrubbed in three shapes: "--api-key=abc", "--api-key abc", and bare tokens.

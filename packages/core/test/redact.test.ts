@@ -57,6 +57,13 @@ describe("redactUrl", () => {
     });
 });
 
+describe("redactUrl with nothing to remove", () => {
+    it("returns the URL exactly as written", () => {
+        assert.equal(redactUrl("https://mcp.dev.azure.com/{organization}"), "https://mcp.dev.azure.com/{organization}");
+        assert.equal(redactUrl("https://api.githubcopilot.com/mcp/"), "https://api.githubcopilot.com/mcp/");
+    });
+});
+
 describe("fingerprintValues", () => {
     it("never returns the raw value and sorts keys", () => {
         const result = fingerprintValues({ Z: "secret", A: "other" });

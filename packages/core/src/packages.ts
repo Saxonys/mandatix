@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import type { PackageRef } from "./types.ts";
 
 const exactSemver = /^\d+\.\d+\.\d+([-+][\w.-]+)?$/;
@@ -28,8 +26,12 @@ export function inferPackage(command: string | null, args: string[]): PackageRef
     if (!command) {
         return null;
     }
-    const positional = args.filter((arg) => !arg.startsWith("-"));
-    switch (path.basename(command).replace(/\.(cmd|exe)$/i, "")) {
+    // Windows configs wrap the real launcher: "cmd" with ["/c", "npx", "-y", "pkg"].
+    const wrapped = programName(command) === "cmd" && /^\/[ck]$/i.test(args[0] ?? "");
+    const program = wrapped ? programName(args[1] ?? "") : programName(command);
+    const programArgs = wrapped ? args.slice(2) : args;
+    const positional = programArgs.filter((arg) => !arg.startsWith("-"));
+    switch (program) {
         case "npx":
         case "bunx":
             return positional[0] ? parseNpmSpec(positional[0]) : null;
@@ -43,7 +45,7 @@ export function inferPackage(command: string | null, args: string[]): PackageRef
         }
         case "docker":
         case "podman":
-            return findImage(args);
+            return findImage(programArgs);
         default:
             return null;
     }
@@ -97,4 +99,10 @@ function findImage(args: string[]): PackageRef | null {
 
 export function formatPackage(ref: PackageRef): string {
     return `${ref.registry}:${ref.name}@${ref.version ?? "unpinned"}`;
+}
+
+// Splits on both slash styles so Windows paths work when scanning on Linux CI.
+function programName(command: string): string {
+    const file = command.split(/[\\/]/).at(-1) ?? command;
+    return file.replace(/\.(cmd|exe)$/i, "").toLowerCase();
 }
