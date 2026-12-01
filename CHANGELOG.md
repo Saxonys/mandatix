@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - `scan --machine` now also finds MCP servers configured in Cline (VS Code extension and
   CLI), Zed, Continue (`config.yaml` and `mcpServers/`), JetBrains Junie, Kiro and

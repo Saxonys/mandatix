@@ -1,6 +1,6 @@
 {
   "name": "mandatix",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Catch permission drift in MCP and AI agent configs before it merges.",
   "keywords": [
     "mcp",
@@ -29,7 +29,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@mandatix/core": "0.1.2"
+    "@mandatix/core": "0.2.0"
   },
   "repository": {
     "type": "git",

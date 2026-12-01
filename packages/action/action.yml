@@ -13,7 +13,7 @@ inputs:
     default: .mcp-guard.yml
   version:
     description: mandatix CLI version.
-    default: "0.1"
+    default: "0.2"
   fingerprints:
     description: Set to "false" to print plain REDACTED instead of REDACTED_<hash> in the log and report.
     default: "true"
