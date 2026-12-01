@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { PolicyError } from "../src/errors.ts";
 import { buildSnapshot, parseConfig } from "../src/parse.ts";
-import { defaultPolicy, evaluatePolicy, hostMatches, parsePolicy, shouldFail } from "../src/policy.ts";
+import { applyIgnores, defaultPolicy, evaluatePolicy, hostMatches, parsePolicy, shouldFail } from "../src/policy.ts";
 import { buildReport, validateReport } from "../src/report.ts";
 
 const config = {
@@ -111,5 +111,83 @@ describe("validateReport", () => {
                 validateReport({ ...leaky, snapshotHash: buildReport("a", "b", leaky.snapshot, [], []).snapshotHash }),
             /unredacted/,
         );
+    });
+});
+
+describe("ignores", () => {
+    const today = "2026-12-01";
+
+    it("needs a known rule and a reason", () => {
+        assert.throws(() => parsePolicy("ignore: [{ rule: package-unpinned }]"), /reason is required/);
+        assert.throws(() => parsePolicy("ignore: [{ rule: no-such-rule, reason: x }]"), /not a known rule/);
+        assert.throws(() => parsePolicy("ignore: [{ rule: package-unpinned, reason: x, expires: soon }]"), /date/);
+        assert.throws(() => parsePolicy("ignore: [{ rule: package-unpinned, reason: x, typo: 1 }]"), /unknown key/);
+    });
+
+    it("suppresses matching findings and records why", () => {
+        const policy = parsePolicy(`
+ignore:
+  - rule: package-unpinned
+    server: github
+    reason: vendor pins it upstream
+    expires: "2027-03-01"
+`);
+        const { violations, ignored } = applyIgnores(evaluatePolicy(snapshot, defaultPolicy), policy.ignore, today);
+        assert.ok(!violations.some((violation) => violation.rule === "package-unpinned"));
+        assert.equal(ignored.length, 1);
+        assert.equal(ignored[0]?.reason, "vendor pins it upstream");
+    });
+
+    it("stops applying after it expires and says so", () => {
+        const policy = parsePolicy("ignore: [{ rule: package-unpinned, reason: temporary, expires: '2026-01-01' }]");
+        const { violations, ignored } = applyIgnores(evaluatePolicy(snapshot, defaultPolicy), policy.ignore, today);
+        assert.equal(ignored.length, 0);
+        assert.ok(violations.some((violation) => violation.rule === "package-unpinned"));
+        assert.ok(violations.some((violation) => violation.rule === "ignore-expired" && violation.severity === "low"));
+    });
+
+    it("matches settings findings by their file", () => {
+        const finding = {
+            rule: "codex-no-approval" as const,
+            server: "~/.codex/config.toml",
+            severity: "high" as const,
+            message: "",
+        };
+        const policy = parsePolicy(
+            'ignore: [{ rule: codex-no-approval, server: "~/.codex/config.toml", reason: sandbox VM only }]',
+        );
+        assert.equal(applyIgnores([finding], policy.ignore, today).ignored.length, 1);
+    });
+});
+
+describe("digest pinning", () => {
+    const images = buildSnapshot(
+        parseConfig(
+            JSON.stringify({
+                mcpServers: {
+                    tagged: { command: "docker", args: ["run", "-i", "ghcr.io/acme/mcp:1.2.0"] },
+                    digested: {
+                        command: "docker",
+                        args: ["run", "-i", `ghcr.io/acme/mcp@sha256:${"a".repeat(64)}`],
+                    },
+                    floating: { command: "docker", args: ["run", "-i", "ghcr.io/acme/mcp"] },
+                },
+            }),
+            ".mcp.json",
+        ),
+    );
+
+    it("is off by default", () => {
+        const rules = evaluatePolicy(images, defaultPolicy).map((violation) => violation.rule);
+        assert.ok(!rules.includes("image-not-digest-pinned"));
+    });
+
+    it("flags tagged images once enabled, without double-flagging unpinned ones", () => {
+        const policy = parsePolicy("packages: { require_digest: true }");
+        const findings = evaluatePolicy(images, policy).map((violation) => `${violation.rule} ${violation.server}`);
+        assert.deepEqual(findings.sort(), [
+            "image-not-digest-pinned .mcp.json#tagged",
+            "package-unpinned .mcp.json#floating",
+        ]);
     });
 });

@@ -6,24 +6,27 @@ import type { Change } from "./diff.ts";
 import { PolicyError } from "./errors.ts";
 import type { Server, Severity, Snapshot } from "./types.ts";
 
-export interface Policy {
-    servers: { allow: string[]; deny: string[] };
-    commands: { allow: string[] };
-    endpoints: { allow: string[] };
-    packages: { requirePinned: boolean; deny: string[] };
-    env: { deny: string[] };
-    failOn: Severity;
-}
+export const ruleIds = [
+    "server-denied",
+    "server-not-allowed",
+    "command-not-allowed",
+    "endpoint-not-allowed",
+    "endpoint-insecure",
+    "package-denied",
+    "package-unpinned",
+    "image-not-digest-pinned",
+    "env-denied",
+    "claude-bypass-permissions",
+    "claude-broad-allow",
+    "claude-auto-approve-project-servers",
+    "vscode-auto-approve-tools",
+    "vscode-workspace-trust-off",
+    "codex-no-approval",
+    "codex-full-access",
+    "ignore-expired",
+] as const;
 
-export type RuleId =
-    | "server-denied"
-    | "server-not-allowed"
-    | "command-not-allowed"
-    | "endpoint-not-allowed"
-    | "endpoint-insecure"
-    | "package-denied"
-    | "package-unpinned"
-    | "env-denied";
+export type RuleId = (typeof ruleIds)[number];
 
 export interface Violation {
     rule: RuleId;
@@ -32,15 +35,40 @@ export interface Violation {
     message: string;
 }
 
+// An accepted exception. `server` matches a server name or full id; null matches any.
+export interface Ignore {
+    rule: RuleId;
+    server: string | null;
+    reason: string;
+    expires: string | null;
+}
+
+export interface IgnoredViolation extends Violation {
+    reason: string;
+}
+
+export interface Policy {
+    servers: { allow: string[]; deny: string[] };
+    commands: { allow: string[] };
+    endpoints: { allow: string[] };
+    packages: { requirePinned: boolean; requireDigest: boolean; deny: string[] };
+    env: { deny: string[] };
+    ignore: Ignore[];
+    failOn: Severity;
+}
+
 // Empty allow lists mean "anything goes"; the defaults only enforce pinning and https.
 export const defaultPolicy: Policy = {
     servers: { allow: [], deny: [] },
     commands: { allow: [] },
     endpoints: { allow: [] },
-    packages: { requirePinned: true, deny: [] },
+    packages: { requirePinned: true, requireDigest: false, deny: [] },
     env: { deny: [] },
+    ignore: [],
     failOn: "high",
 };
+
+const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
 const severityRank: Record<Severity, number> = { low: 1, medium: 2, high: 3 };
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -54,6 +82,7 @@ export function parsePolicy(text: string): Policy {
         "endpoints",
         "packages",
         "env",
+        "ignore",
         "fail_on",
     ]);
     if (root.version !== undefined && root.version !== 1) {
@@ -62,7 +91,7 @@ export function parsePolicy(text: string): Policy {
     const servers = readSection(root.servers, "servers", ["allow", "deny"]);
     const commands = readSection(root.commands, "commands", ["allow"]);
     const endpoints = readSection(root.endpoints, "endpoints", ["allow"]);
-    const packages = readSection(root.packages, "packages", ["require_pinned", "deny"]);
+    const packages = readSection(root.packages, "packages", ["require_pinned", "require_digest", "deny"]);
     const env = readSection(root.env, "env", ["deny"]);
     return {
         servers: { allow: readList(servers.allow, "servers.allow"), deny: readList(servers.deny, "servers.deny") },
@@ -74,11 +103,85 @@ export function parsePolicy(text: string): Policy {
                 "packages.require_pinned",
                 defaultPolicy.packages.requirePinned,
             ),
+            requireDigest: readBool(
+                packages.require_digest,
+                "packages.require_digest",
+                defaultPolicy.packages.requireDigest,
+            ),
             deny: readList(packages.deny, "packages.deny"),
         },
         env: { deny: readList(env.deny, "env.deny") },
+        ignore: readIgnores(root.ignore),
         failOn: readSeverity(root.fail_on, "fail_on"),
     };
+}
+
+function readIgnores(value: unknown): Ignore[] {
+    if (value === undefined || value === null) {
+        return [];
+    }
+    if (!Array.isArray(value)) {
+        throw new PolicyError("ignore must be a list");
+    }
+    return value.map((entry, index) => {
+        const where = `ignore[${index}]`;
+        const raw = readSection(entry, where, ["rule", "server", "reason", "expires"]);
+        if (!ruleIds.includes(raw.rule as RuleId)) {
+            throw new PolicyError(`${where}.rule "${String(raw.rule)}" is not a known rule`);
+        }
+        if (typeof raw.reason !== "string" || !raw.reason.trim()) {
+            throw new PolicyError(`${where}.reason is required, so the exception explains itself`);
+        }
+        if (raw.server !== undefined && typeof raw.server !== "string") {
+            throw new PolicyError(`${where}.server must be a string`);
+        }
+        if (raw.expires !== undefined && (typeof raw.expires !== "string" || !isoDate.test(raw.expires))) {
+            throw new PolicyError(`${where}.expires must be a date like "2027-03-01"`);
+        }
+        return {
+            rule: raw.rule as RuleId,
+            server: raw.server ?? null,
+            reason: raw.reason.trim(),
+            expires: raw.expires ?? null,
+        };
+    });
+}
+
+// Expired ignores stop applying and are reported, so exceptions can't quietly live forever.
+export function applyIgnores(
+    violations: Violation[],
+    ignores: Ignore[],
+    today: string,
+): { violations: Violation[]; ignored: IgnoredViolation[] } {
+    const active = ignores.filter((ignore) => ignore.expires === null || ignore.expires >= today);
+    const kept: Violation[] = [];
+    const ignored: IgnoredViolation[] = [];
+    for (const violation of violations) {
+        const match = active.find((ignore) => ignoreMatches(ignore, violation));
+        if (match) {
+            ignored.push({ ...violation, reason: match.reason });
+        } else {
+            kept.push(violation);
+        }
+    }
+    for (const ignore of ignores.filter((entry) => !active.includes(entry))) {
+        kept.push({
+            rule: "ignore-expired",
+            server: ignore.server ?? "*",
+            severity: "low",
+            message: `ignore for ${ignore.rule} expired on ${ignore.expires} ("${ignore.reason}")`,
+        });
+    }
+    return { violations: kept, ignored };
+}
+
+function ignoreMatches(ignore: Ignore, violation: Violation): boolean {
+    if (ignore.rule !== violation.rule) {
+        return false;
+    }
+    return (
+        ignore.server === null || violation.server === ignore.server || violation.server.endsWith(`#${ignore.server}`)
+    );
 }
 
 export function evaluatePolicy(snapshot: Snapshot, policy: Policy): Violation[] {
@@ -122,8 +225,14 @@ function checkServer(server: Server, policy: Policy): Violation[] {
         if (policy.packages.deny.includes(name)) {
             flag("package-denied", "high", `package "${name}" is on the deny list`);
         }
-        if (policy.packages.requirePinned && version === null) {
+        const unpinned = policy.packages.requirePinned && version === null;
+        if (unpinned) {
             flag("package-unpinned", "medium", `package "${name}" is not pinned to an exact version`);
+        }
+        // A tag can be re-pushed to new content; only a digest guarantees the same image.
+        const digestPinned = version?.startsWith("sha256:") ?? false;
+        if (policy.packages.requireDigest && server.package.registry === "oci" && !digestPinned && !unpinned) {
+            flag("image-not-digest-pinned", "medium", `image "${name}" is not pinned by @sha256 digest`);
         }
     }
 

@@ -14,6 +14,9 @@ inputs:
   version:
     description: mandatix CLI version.
     default: "0.1"
+  fingerprints:
+    description: Set to "false" to print plain REDACTED instead of REDACTED_<hash> in the log and report.
+    default: "true"
 
 outputs:
   report:
@@ -33,8 +36,10 @@ runs:
         VERSION: ${{ inputs.version }}
         REPO: ${{ github.repository }}
         REPORT: ${{ runner.temp }}/mandatix-report.json
+        FINGERPRINTS: ${{ inputs.fingerprints }}
       run: |
-        policy_args=()
-        if [ -f "$POLICY" ]; then policy_args=(--policy "$POLICY"); fi
+        extra_args=()
+        if [ -f "$POLICY" ]; then extra_args+=(--policy "$POLICY"); fi
+        if [ "$FINGERPRINTS" = "false" ]; then extra_args+=(--no-fingerprint); fi
         echo "report=$REPORT" >> "$GITHUB_OUTPUT"
-        npx --yes "mandatix@$VERSION" diff --base "$BASE" "${policy_args[@]}" --repo "$REPO" --report "$REPORT"
+        npx --yes "mandatix@$VERSION" diff --base "$BASE" "${extra_args[@]}" --repo "$REPO" --report "$REPORT"

@@ -94,6 +94,7 @@ npx mandatix scan --machine                # what can the AI tools on THIS lapto
 npx mandatix scan                          # check configs in the current repo
 npx mandatix diff --base origin/main       # also show what changed vs main
 npx mandatix scan --report report.json     # keep a redacted JSON copy
+npx mandatix scan --no-fingerprint         # print plain REDACTED, with no hashes
 ```
 
 ### Scan your own machine
@@ -110,17 +111,23 @@ $ npx mandatix scan --machine
 [+] 0 change(s), 1 violation(s)
 ```
 
-| Client         | Location                                                                       |
-| -------------- | ------------------------------------------------------------------------------ |
-| Claude Code    | `~/.claude.json` (global and per-project servers)                              |
-| Claude Desktop | `claude_desktop_config.json` in the app's config folder                        |
-| Cursor         | `~/.cursor/mcp.json`                                                           |
-| VS Code        | `mcp.json` and the `mcp` section of `settings.json` in your user config folder |
-| Windsurf       | `~/.codeium/windsurf/mcp_config.json`                                          |
-| Gemini CLI     | `~/.gemini/settings.json`                                                      |
+| Client         | MCP servers from                                           | Permissions checked in                     |
+| -------------- | ---------------------------------------------------------- | ------------------------------------------ |
+| Claude Code    | `~/.claude.json` (global and per-project servers)          | `~/.claude/settings.json`                  |
+| Claude Desktop | `claude_desktop_config.json` in the app's config folder    |                                            |
+| Cursor         | `~/.cursor/mcp.json`                                       |                                            |
+| VS Code        | `mcp.json` and the `mcp` section of `settings.json` (user) | `settings.json` in your user config folder |
+| Windsurf       | `~/.codeium/windsurf/mcp_config.json`                      |                                            |
+| Gemini CLI     | `~/.gemini/settings.json`                                  |                                            |
+| Codex          |                                                            | `~/.codex/config.toml`                     |
 
-Only the MCP sections of these files are read. Your home folder shows up as `~` in output
-and reports, so they don't expose your username.
+Besides MCP servers, `--machine` checks the switches that let an agent act without
+asking: Claude Code's `bypassPermissions` mode and unrestricted `Bash` allow rules, VS
+Code's tool auto-approval and disabled workspace trust, and Codex's `approval_policy =
+"never"` and `danger-full-access` sandbox. See [What gets flagged](#what-gets-flagged).
+
+Only those settings and the MCP sections of these files are read. Your home folder shows
+up as `~` in output and reports, so they don't expose your username.
 
 | Exit code | Meaning                                                     |
 | --------- | ----------------------------------------------------------- |
@@ -178,16 +185,30 @@ setup to copy, see [mandatix-demo](https://github.com/getmandatix/mandatix-demo)
 
 **Policy violations** (always):
 
-| Rule                   | Severity | Fires when                                             |
-| ---------------------- | -------- | ------------------------------------------------------ |
-| `server-denied`        | high     | server name is in `servers.deny`                       |
-| `server-not-allowed`   | medium   | `servers.allow` is set and the name isn't in it        |
-| `command-not-allowed`  | high     | `commands.allow` is set and the command isn't in it    |
-| `endpoint-not-allowed` | high     | `endpoints.allow` is set and the host doesn't match    |
-| `endpoint-insecure`    | high     | remote server uses plain `http://` (localhost is fine) |
-| `package-denied`       | high     | package name is in `packages.deny`                     |
-| `package-unpinned`     | medium   | `npx`/`uvx`/`docker` package has no exact version      |
-| `env-denied`           | high     | env var name is in `env.deny`                          |
+| Rule                      | Severity | Fires when                                                                       |
+| ------------------------- | -------- | -------------------------------------------------------------------------------- |
+| `server-denied`           | high     | server name is in `servers.deny`                                                 |
+| `server-not-allowed`      | medium   | `servers.allow` is set and the name isn't in it                                  |
+| `command-not-allowed`     | high     | `commands.allow` is set and the command isn't in it                              |
+| `endpoint-not-allowed`    | high     | `endpoints.allow` is set and the host doesn't match                              |
+| `endpoint-insecure`       | high     | remote server uses plain `http://` (localhost is fine)                           |
+| `package-denied`          | high     | package name is in `packages.deny`                                               |
+| `package-unpinned`        | medium   | `npx`/`uvx`/`docker` package has no exact version                                |
+| `image-not-digest-pinned` | medium   | `packages.require_digest` is on and a container image isn't pinned by `@sha256:` |
+| `env-denied`              | high     | env var name is in `env.deny`                                                    |
+| `ignore-expired`          | low      | an `ignore` entry has passed its `expires` date                                  |
+
+**Agent permissions** (with `scan --machine`):
+
+| Rule                                  | Severity | Fires when                                                                  |
+| ------------------------------------- | -------- | --------------------------------------------------------------------------- |
+| `claude-bypass-permissions`           | high     | Claude Code `permissions.defaultMode` is `bypassPermissions`                |
+| `claude-broad-allow`                  | high     | Claude Code `permissions.allow` has `Bash` or `Bash(*)`                     |
+| `claude-auto-approve-project-servers` | medium   | Claude Code `enableAllProjectMcpServers` is on                              |
+| `vscode-auto-approve-tools`           | high     | VS Code `chat.tools.autoApprove` (or `chat.tools.global.autoApprove`) is on |
+| `vscode-workspace-trust-off`          | medium   | VS Code `security.workspace.trust.enabled` is off                           |
+| `codex-no-approval`                   | high     | Codex `approval_policy` is `"never"`                                        |
+| `codex-full-access`                   | high     | Codex `sandbox_mode` is `"danger-full-access"`                              |
 
 ## Policy
 
@@ -199,13 +220,33 @@ version: 1
 servers: { allow: [github, fetch], deny: [shell] }
 commands: { allow: [npx, uvx, docker] }
 endpoints: { allow: ["*.example.com"] }
-packages: { require_pinned: true, deny: [] }
+packages: { require_pinned: true, require_digest: false, deny: [] }
 env: { deny: [AWS_SECRET_ACCESS_KEY] }
 fail_on: high
 ```
 
 Without a policy file you get sensible defaults: packages must be pinned, remote
 endpoints must use https, and only `high` findings fail the run.
+
+`require_digest: true` goes a step further for container images: a tag like `:1.2.0`
+can be re-pushed with different content, so only `image@sha256:…` passes.
+
+### Accepting an exception
+
+When a finding is known and accepted, ignore that one finding instead of switching the
+check off. Every ignore needs a reason, and can carry an expiry date:
+
+```yaml
+ignore:
+  - rule: package-unpinned
+    server: fetch # a server name, a full id like .mcp.json#fetch, or a settings file
+    reason: Pinned by our internal registry proxy
+    expires: "2027-03-01" # optional
+```
+
+Ignored findings don't fail the run, but they're still listed with their reason and kept
+in the JSON report. Once an ignore expires it stops applying and is reported as
+`ignore-expired`, so exceptions can't quietly live forever.
 
 ## Redaction
 
@@ -217,6 +258,10 @@ Secrets are dropped while the config is parsed, before any diff, output or repor
   (`bash -c "serve --key=..."`), and bare values that look like tokens (`ghp_`, `sk-`,
   `xoxb-`, `AKIA`, JWTs, long random strings) become `REDACTED_<fingerprint>`.
 - **URLs** lose embedded credentials and secret-looking query params.
+
+If your security team doesn't want even a truncated hash of a secret in CI logs, add
+`--no-fingerprint`. Every redacted value then prints as plain `REDACTED`. The trade-off is
+that a rotated token or changed header value no longer shows up as a change.
 
 ## Using the library
 
@@ -255,7 +300,7 @@ replace sandboxing, least-privilege tokens, or human judgement.
 - Machine baselines, so `--machine` can show what changed since last week
 - SARIF output for GitHub code scanning
 - PR comment and job summary in the Action
-- Per-finding ignores with a required reason
+- Managed-settings checks (enterprise Claude Code / VS Code policies)
 
 Ideas and requests: [open an issue](https://github.com/getmandatix/mandatix/issues/new/choose).
 

@@ -2,18 +2,30 @@ import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { buildSnapshot, NoServersError, parseConfig, type Server, type Snapshot } from "@mandatix/core";
+import {
+    auditSettings,
+    buildSnapshot,
+    NoServersError,
+    parseConfig,
+    type Server,
+    type SettingsFormat,
+    type Snapshot,
+    type Violation,
+} from "@mandatix/core";
 
 export interface ClientConfig {
     client: string;
     file: string;
-    // General settings files may have no MCP section at all; that's not an error.
-    optional: boolean;
+    // Whether the file can hold MCP servers, and whether it's fine for it to hold none.
+    servers: "required" | "optional" | "none";
+    // Which permission switches to check in this file, if any.
+    settings: SettingsFormat | null;
 }
 
 export interface MachineScan {
     snapshot: Snapshot;
-    found: { client: string; source: string; servers: number }[];
+    findings: Violation[];
+    found: { client: string; source: string; servers: number; audited: boolean }[];
 }
 
 interface Environment {
@@ -27,18 +39,37 @@ interface Environment {
 export function listClientConfigs(env: Environment): ClientConfig[] {
     const { home } = env;
     const appConfig = appConfigDir(env);
+    const vscodeUser = path.join(appConfig, "Code", "User");
     return [
-        { client: "Claude Code", file: path.join(home, ".claude.json"), optional: true },
+        { client: "Claude Code", file: path.join(home, ".claude.json"), servers: "optional", settings: null },
+        {
+            client: "Claude Code",
+            file: path.join(home, ".claude", "settings.json"),
+            servers: "none",
+            settings: "claude",
+        },
         {
             client: "Claude Desktop",
             file: path.join(appConfig, "Claude", "claude_desktop_config.json"),
-            optional: true,
+            servers: "optional",
+            settings: null,
         },
-        { client: "Cursor", file: path.join(home, ".cursor", "mcp.json"), optional: false },
-        { client: "VS Code", file: path.join(appConfig, "Code", "User", "mcp.json"), optional: false },
-        { client: "VS Code", file: path.join(appConfig, "Code", "User", "settings.json"), optional: true },
-        { client: "Windsurf", file: path.join(home, ".codeium", "windsurf", "mcp_config.json"), optional: false },
-        { client: "Gemini CLI", file: path.join(home, ".gemini", "settings.json"), optional: true },
+        { client: "Cursor", file: path.join(home, ".cursor", "mcp.json"), servers: "required", settings: null },
+        { client: "VS Code", file: path.join(vscodeUser, "mcp.json"), servers: "required", settings: null },
+        { client: "VS Code", file: path.join(vscodeUser, "settings.json"), servers: "optional", settings: "vscode" },
+        {
+            client: "Windsurf",
+            file: path.join(home, ".codeium", "windsurf", "mcp_config.json"),
+            servers: "required",
+            settings: null,
+        },
+        {
+            client: "Gemini CLI",
+            file: path.join(home, ".gemini", "settings.json"),
+            servers: "optional",
+            settings: null,
+        },
+        { client: "Codex", file: path.join(home, ".codex", "config.toml"), servers: "none", settings: "codex" },
     ];
 }
 
@@ -71,20 +102,26 @@ export function displayPath(file: string, home: string): string {
 
 export function scanMachine(env: Environment): MachineScan {
     const servers: Server[] = [];
+    const findings: Violation[] = [];
     const found: MachineScan["found"] = [];
     for (const config of listClientConfigs(env)) {
         if (!existsSync(config.file)) {
             continue;
         }
         const source = displayPath(config.file, env.home);
-        const parsed = readClientConfig(config, source);
-        if (parsed.length === 0) {
+        const text = readFileSync(config.file, "utf8");
+        const parsed = readClientServers(config, text, source);
+        const audited = config.settings !== null;
+        if (config.settings) {
+            findings.push(...auditSettings(text, source, config.settings));
+        }
+        if (parsed.length === 0 && !audited) {
             continue;
         }
         servers.push(...parsed.map((server) => hideHome(server, env.home)));
-        found.push({ client: config.client, source, servers: parsed.length });
+        found.push({ client: config.client, source, servers: parsed.length, audited });
     }
-    return { snapshot: buildSnapshot(servers), found };
+    return { snapshot: buildSnapshot(servers), findings, found };
 }
 
 // Local commands often point into the user's home ("C:\Users\me\...\python.exe").
@@ -103,11 +140,14 @@ function escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function readClientConfig(config: ClientConfig, source: string): Server[] {
+function readClientServers(config: ClientConfig, text: string, source: string): Server[] {
+    if (config.servers === "none") {
+        return [];
+    }
     try {
-        return parseConfig(readFileSync(config.file, "utf8"), source);
+        return parseConfig(text, source);
     } catch (error) {
-        if (config.optional && error instanceof NoServersError) {
+        if (config.servers === "optional" && error instanceof NoServersError) {
             return [];
         }
         throw error;

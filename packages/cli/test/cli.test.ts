@@ -109,6 +109,29 @@ describe("mandatix cli", () => {
         assert.match(result.stdout, /package-unpinned/);
     });
 
+    it("prints REDACTED without a hash under --no-fingerprint", () => {
+        writeConfig(repo, { mcpServers: { api: { url: "https://api.example.com/mcp?token=hunter2" } } });
+        const result = runCli(repo, ["scan", "--json", "--no-fingerprint"]);
+        writeConfig(repo, pinned);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).snapshot.servers[0].url, "https://api.example.com/mcp?token=REDACTED");
+        assert.ok(!/REDACTED_[0-9a-f]{12}/.test(result.stdout));
+    });
+
+    it("lets a policy ignore a finding, and shows the reason", () => {
+        writeConfig(repo, { mcpServers: { fetch: { command: "uvx", args: ["mcp-server-fetch"] } } });
+        const policy = path.join(repo, "ignore-policy.yml");
+        writeFileSync(
+            policy,
+            "fail_on: medium\nignore:\n  - { rule: package-unpinned, server: fetch, reason: pinned by our proxy }\n",
+        );
+        const result = runCli(repo, ["scan", "--policy", policy]);
+        rmSync(policy);
+        writeConfig(repo, pinned);
+        assert.equal(result.status, 0, result.stdout);
+        assert.match(result.stdout, /ignored package-unpinned \.mcp\.json#fetch: pinned by our proxy/);
+    });
+
     it("exits 2 with a short message on bad input", () => {
         assert.equal(runCli(repo, ["nope"]).status, 2);
         assert.equal(runCli(repo, ["diff"]).status, 2);

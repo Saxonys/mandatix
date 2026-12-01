@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import type { Server } from "./types.ts";
+
 const secretName = /token|secret|passw(or)?d|api[_-]?key|auth|credential|private[_-]?key|session|cookie/i;
 
 const knownTokens = [
@@ -17,6 +19,7 @@ const minEntropyLength = 20;
 const entropyThreshold = 3.5;
 const fingerprintLength = 12;
 const webUrl = /^(https?|wss?):\/\//i;
+const fingerprintMark = /REDACTED_[0-9a-f]{12}/g;
 
 // Characters that show up in paths, package specs and image refs but rarely in tokens.
 // Excluding them keeps "@scope/pkg@1.2.3" or "/home/me/projects" from being scrubbed.
@@ -118,4 +121,19 @@ function redactArg(arg: string, previous: string): string {
 export function fingerprintValues(values: Record<string, string>): Record<string, string> {
     const sorted = Object.keys(values).sort();
     return Object.fromEntries(sorted.map((key) => [key, fingerprint(values[key] ?? "")]));
+}
+
+// For teams that don't want even a truncated hash of a short secret in their logs.
+// The trade-off: a rotated token no longer shows up as a change.
+export function withoutFingerprints(server: Server): Server {
+    const plain = (value: string): string => value.replace(fingerprintMark, "REDACTED");
+    const hide = (values: Record<string, string>): Record<string, string> =>
+        Object.fromEntries(Object.keys(values).map((key) => [key, "REDACTED"]));
+    return {
+        ...server,
+        args: server.args.map(plain),
+        url: server.url && plain(server.url),
+        env: hide(server.env),
+        headers: hide(server.headers),
+    };
 }

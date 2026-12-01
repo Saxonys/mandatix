@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `scan --machine` now checks agent permission settings: Claude Code bypass mode,
+  unrestricted `Bash` allow rules and auto-enabled project servers; VS Code tool
+  auto-approval and disabled workspace trust; Codex `approval_policy = "never"` and
+  `danger-full-access`
+- Policy `ignore` entries accept a known finding with a required reason and optional
+  expiry date; ignored findings are listed and kept in the report, expired ones are reported
+- `packages.require_digest` requires container images to be pinned by `@sha256` digest
+- `--no-fingerprint` (and the Action's `fingerprints: "false"` input) prints plain `REDACTED`
+  instead of `REDACTED_<hash>`
+- The JSON report gains an `ignored` list
+
 ## 0.1.2
 
 - Windows configs that launch servers through `cmd /c npx ...` now have their package

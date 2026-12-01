@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { fingerprint, fingerprintValues, looksSecret, redactArgs, redactUrl } from "../src/redact.ts";
+import {
+    fingerprint,
+    fingerprintValues,
+    looksSecret,
+    redactArgs,
+    redactUrl,
+    withoutFingerprints,
+} from "../src/redact.ts";
 
 describe("looksSecret", () => {
     it("catches well-known token formats", () => {
@@ -69,5 +76,28 @@ describe("fingerprintValues", () => {
         const result = fingerprintValues({ Z: "secret", A: "other" });
         assert.deepEqual(Object.keys(result), ["A", "Z"]);
         assert.ok(!Object.values(result).includes("secret"));
+    });
+});
+
+describe("withoutFingerprints", () => {
+    it("drops every hash but keeps names and structure", () => {
+        const server = {
+            id: ".mcp.json#api",
+            source: ".mcp.json",
+            name: "api",
+            transport: "stdio" as const,
+            command: "node",
+            args: redactArgs(["--api-key=hunter2", "--port", "8080"]),
+            env: fingerprintValues({ API_TOKEN: "hunter2" }),
+            url: redactUrl("https://api.example.com/mcp?token=hunter2"),
+            headers: fingerprintValues({ Authorization: "Bearer hunter2" }),
+            package: null,
+        };
+        const plain = withoutFingerprints(server);
+        assert.deepEqual(plain.args, ["--api-key=REDACTED", "--port", "8080"]);
+        assert.deepEqual(plain.env, { API_TOKEN: "REDACTED" });
+        assert.deepEqual(plain.headers, { Authorization: "REDACTED" });
+        assert.equal(plain.url, "https://api.example.com/mcp?token=REDACTED");
+        assert.ok(!JSON.stringify(plain).includes(fingerprint("hunter2")));
     });
 });

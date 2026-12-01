@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { Change } from "./diff.ts";
 import { ReportError } from "./errors.ts";
-import type { Violation } from "./policy.ts";
+import type { IgnoredViolation, Violation } from "./policy.ts";
 import { looksSecret } from "./redact.ts";
 import type { Snapshot } from "./types.ts";
 
@@ -14,6 +14,7 @@ export interface Report {
     snapshot: Snapshot;
     changes: Change[];
     violations: Violation[];
+    ignored: IgnoredViolation[];
 }
 
 export function hashSnapshot(snapshot: Snapshot): string {
@@ -26,8 +27,9 @@ export function buildReport(
     snapshot: Snapshot,
     changes: Change[],
     violations: Violation[],
+    ignored: IgnoredViolation[] = [],
 ): Report {
-    return { version: 1, repo, ref, snapshotHash: hashSnapshot(snapshot), snapshot, changes, violations };
+    return { version: 1, repo, ref, snapshotHash: hashSnapshot(snapshot), snapshot, changes, violations, ignored };
 }
 
 export function validateReport(payload: unknown): Report {
@@ -44,8 +46,8 @@ export function validateReport(payload: unknown): Report {
     if (!report.snapshot || !Array.isArray(report.snapshot.servers)) {
         throw new ReportError("snapshot.servers must be a list");
     }
-    if (!Array.isArray(report.changes) || !Array.isArray(report.violations)) {
-        throw new ReportError("changes and violations must be lists");
+    if (!Array.isArray(report.changes) || !Array.isArray(report.violations) || !Array.isArray(report.ignored)) {
+        throw new ReportError("changes, violations and ignored must be lists");
     }
     if (report.snapshotHash !== hashSnapshot(report.snapshot)) {
         throw new ReportError("snapshotHash does not match snapshot");

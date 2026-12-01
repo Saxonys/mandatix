@@ -97,6 +97,29 @@ describe("scanMachine", () => {
         assert.ok(!JSON.stringify(snapshot).includes(home.replaceAll("\\", "/")));
     });
 
+    it("audits agent permission settings alongside MCP servers", () => {
+        const env = { home, platform: "linux" as const, appData: undefined, xdgConfig: undefined };
+        writeAt(path.join(home, ".claude", "settings.json"), { permissions: { defaultMode: "bypassPermissions" } });
+        writeAt(path.join(home, ".codex", "config.toml"), 'approval_policy = "never"\n');
+        writeAt(
+            path.join(home, ".config", "Code", "User", "settings.json"),
+            '{ "chat.tools.autoApprove": true, "mcp": { "servers": { "docs": { "url": "https://docs.example.com/mcp" } } } }',
+        );
+
+        const { findings, found } = scanMachine(env);
+
+        assert.deepEqual(
+            findings.map((finding) => `${finding.rule} ${finding.server}`),
+            [
+                "claude-bypass-permissions ~/.claude/settings.json",
+                "vscode-auto-approve-tools ~/.config/Code/User/settings.json",
+                "codex-no-approval ~/.codex/config.toml",
+            ],
+        );
+        const codex = found.find((entry) => entry.client === "Codex");
+        assert.deepEqual(codex, { client: "Codex", source: "~/.codex/config.toml", servers: 0, audited: true });
+    });
+
     it("still fails loudly on a broken dedicated MCP config", () => {
         const env = { home, platform: "linux" as const, appData: undefined, xdgConfig: undefined };
         writeAt(path.join(home, ".cursor", "mcp.json"), "{ not json");

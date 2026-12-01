@@ -1,4 +1,4 @@
-import type { Change, Severity, Violation } from "@mandatix/core";
+import type { Change, IgnoredViolation, Severity, Violation } from "@mandatix/core";
 
 const palette = {
     teal: [13, 148, 136],
@@ -33,6 +33,10 @@ export function formatChange(change: Change): string {
 export function formatViolation(violation: Violation): string {
     const marker = paint(severityColor[violation.severity], severityMarker[violation.severity]);
     return `${marker} ${violation.rule.padEnd(20)} ${violation.server}: ${violation.message}`;
+}
+
+export function formatIgnored(ignored: IgnoredViolation): string {
+    return paint("slate", `[*] ignored ${ignored.rule} ${ignored.server}: ${ignored.reason}`);
 }
 
 export function formatSummary(changes: Change[], violations: Violation[], failed: boolean): string {

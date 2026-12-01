@@ -6,4 +6,5 @@ export * from "./parse.ts";
 export * from "./policy.ts";
 export * from "./redact.ts";
 export * from "./report.ts";
+export * from "./settings.ts";
 export type * from "./types.ts";
