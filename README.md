@@ -111,15 +111,21 @@ $ npx mandatix scan --machine
 [+] 0 change(s), 1 violation(s)
 ```
 
-| Client         | MCP servers from                                           | Permissions checked in                     |
-| -------------- | ---------------------------------------------------------- | ------------------------------------------ |
-| Claude Code    | `~/.claude.json` (global and per-project servers)          | `~/.claude/settings.json`                  |
-| Claude Desktop | `claude_desktop_config.json` in the app's config folder    |                                            |
-| Cursor         | `~/.cursor/mcp.json`                                       |                                            |
-| VS Code        | `mcp.json` and the `mcp` section of `settings.json` (user) | `settings.json` in your user config folder |
-| Windsurf       | `~/.codeium/windsurf/mcp_config.json`                      |                                            |
-| Gemini CLI     | `~/.gemini/settings.json`                                  |                                            |
-| Codex          |                                                            | `~/.codex/config.toml`                     |
+| Client          | MCP servers from                                            | Permissions checked in                     |
+| --------------- | ----------------------------------------------------------- | ------------------------------------------ |
+| Claude Code     | `~/.claude.json` (global and per-project servers)           | `~/.claude/settings.json`                  |
+| Claude Desktop  | `claude_desktop_config.json` in the app's config folder     |                                            |
+| Cursor          | `~/.cursor/mcp.json`                                        |                                            |
+| VS Code         | `mcp.json` and the `mcp` section of `settings.json` (user)  | `settings.json` in your user config folder |
+| Cline           | `cline_mcp_settings.json` (VS Code extension and Cline CLI) | same file: per-server `autoApprove` lists  |
+| Windsurf        | `~/.codeium/windsurf/mcp_config.json`                       |                                            |
+| Zed             | `context_servers` in Zed's `settings.json`                  |                                            |
+| Continue        | `~/.continue/config.yaml` and `~/.continue/mcpServers/`     |                                            |
+| JetBrains Junie | `~/.junie/mcp/mcp.json`                                     |                                            |
+| Kiro            | `~/.kiro/settings/mcp.json`                                 |                                            |
+| Amazon Q        | `~/.aws/amazonq/mcp.json`                                   |                                            |
+| Gemini CLI      | `~/.gemini/settings.json`                                   |                                            |
+| Codex           |                                                             | `~/.codex/config.toml`                     |
 
 Besides MCP servers, `--machine` checks the switches that let an agent act without
 asking: Claude Code's `bypassPermissions` mode and unrestricted `Bash` allow rules, VS
@@ -209,6 +215,7 @@ setup to copy, see [mandatix-demo](https://github.com/getmandatix/mandatix-demo)
 | `vscode-workspace-trust-off`          | medium   | VS Code `security.workspace.trust.enabled` is off                           |
 | `codex-no-approval`                   | high     | Codex `approval_policy` is `"never"`                                        |
 | `codex-full-access`                   | high     | Codex `sandbox_mode` is `"danger-full-access"`                              |
+| `cline-auto-approve-tools`            | medium   | a Cline server lists tools in `autoApprove`                                 |
 
 ## Policy
 
@@ -289,7 +296,8 @@ also why it's safe to run anywhere.
 
 **What about MCP configs on developer laptops?**
 Run `mandatix scan --machine` on the laptop. It checks the per-user configs of Claude
-Code, Claude Desktop, Cursor, VS Code, Windsurf and Gemini CLI against the same policy.
+Code, Claude Desktop, Cursor, VS Code, Cline, Windsurf, Zed, Continue, JetBrains Junie, Kiro,
+Amazon Q, Gemini CLI and Codex against the same policy.
 
 **Is it a security guarantee?**
 No. It's a visibility and review aid. It makes risky changes hard to miss, but it doesn't

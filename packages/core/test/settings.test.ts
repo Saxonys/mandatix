@@ -72,3 +72,19 @@ describe("auditSettings: errors", () => {
         assert.throws(() => auditSettings("{ nope", "~/.claude/settings.json", "claude"), ConfigParseError);
     });
 });
+
+describe("auditSettings: Cline", () => {
+    it("flags each server that auto-approves tools", () => {
+        const settings = JSON.stringify({
+            mcpServers: {
+                github: { command: "npx", args: [], autoApprove: ["create_issue", "push_files"] },
+                fetch: { command: "uvx", args: [], autoApprove: [] },
+            },
+        });
+        const [finding, ...rest] = auditSettings(settings, "~/cline_mcp_settings.json", "cline");
+        assert.equal(rest.length, 0);
+        assert.equal(finding?.rule, "cline-auto-approve-tools");
+        assert.equal(finding?.server, "~/cline_mcp_settings.json#github");
+        assert.match(finding?.message ?? "", /2 tool\(s\) run without asking: create_issue, push_files/);
+    });
+});

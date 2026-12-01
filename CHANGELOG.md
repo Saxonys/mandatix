@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `scan --machine` now also finds MCP servers configured in Cline (VS Code extension and
+  CLI), Zed, Continue (`config.yaml` and `mcpServers/`), JetBrains Junie, Kiro and
+  Amazon Q, and flags Cline servers that auto-approve tools
+- A per-user MCP file that exists but has no servers is skipped instead of failing the scan
 - `scan --machine` now checks agent permission settings: Claude Code bypass mode,
   unrestricted `Bash` allow rules and auto-enabled project servers; VS Code tool
   auto-approval and disabled workspace trust; Codex `approval_policy = "never"` and

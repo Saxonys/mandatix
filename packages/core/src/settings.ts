@@ -3,7 +3,7 @@ import { stripJsonc } from "./jsonc.ts";
 import type { RuleId, Violation } from "./policy.ts";
 import type { Severity } from "./types.ts";
 
-export type SettingsFormat = "claude" | "vscode" | "codex";
+export type SettingsFormat = "claude" | "vscode" | "codex" | "cline";
 
 type Json = Record<string, unknown>;
 
@@ -27,8 +27,29 @@ export function auditSettings(text: string, source: string, format: SettingsForm
         case "codex":
             auditCodex(readTomlTopLevel(text), flag);
             break;
+        case "cline":
+            auditCline(parseSettingsJson(text, source), source, found);
+            break;
     }
     return found;
+}
+
+// Cline lists auto-approved tools per server, so each server gets its own finding and
+// can be ignored on its own.
+function auditCline(settings: Json, source: string, found: Violation[]): void {
+    const servers = isObject(settings.mcpServers) ? settings.mcpServers : {};
+    for (const [name, server] of Object.entries(servers)) {
+        const tools = isObject(server) && Array.isArray(server.autoApprove) ? server.autoApprove : [];
+        if (tools.length === 0) {
+            continue;
+        }
+        found.push({
+            rule: "cline-auto-approve-tools",
+            server: `${source}#${name}`,
+            severity: "medium",
+            message: `${tools.length} tool(s) run without asking: ${tools.join(", ")}`,
+        });
+    }
 }
 
 type Flag = (rule: RuleId, severity: Severity, message: string) => void;

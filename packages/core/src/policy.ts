@@ -23,6 +23,7 @@ export const ruleIds = [
     "vscode-workspace-trust-off",
     "codex-no-approval",
     "codex-full-access",
+    "cline-auto-approve-tools",
     "ignore-expired",
 ] as const;
 
