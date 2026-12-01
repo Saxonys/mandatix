@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ConfigParseError } from "../src/errors.ts";
+import { ConfigParseError, NoServersError } from "../src/errors.ts";
 import { inferPackage } from "../src/packages.ts";
-import { parseConfig } from "../src/parse.ts";
+import { parseConfig, parseYamlConfig } from "../src/parse.ts";
 
 describe("parseConfig", () => {
     it("reads a client config and never keeps secret values", () => {
@@ -117,5 +117,57 @@ describe("inferPackage", () => {
     it("treats ranges and tags as unpinned", () => {
         assert.equal(inferPackage("npx", ["pkg@^1.2.0"])?.version, null);
         assert.equal(inferPackage("npx", ["pkg@latest"])?.version, null);
+    });
+});
+
+describe("parseConfig: Zed", () => {
+    it("reads both command shapes and skips extension-managed servers", () => {
+        const text = `{
+            // Zed settings allow comments
+            "context_servers": {
+                "github": { "source": "custom", "command": "npx", "args": ["-y", "@acme/gh@1.0.0"] },
+                "legacy": { "command": { "path": "uvx", "args": ["mcp-server-fetch"], "env": { "TOKEN": "x" } } },
+                "remote": { "url": "https://example.com/mcp" },
+                "from-extension": { "source": "extension", "settings": {} }
+            },
+            "theme": "One Dark",
+        }`;
+        const servers = parseConfig(text, "~/.config/zed/settings.json");
+        assert.deepEqual(
+            servers.map((server) => server.name),
+            ["github", "legacy", "remote"],
+        );
+        assert.equal(servers[1]?.package?.name, "mcp-server-fetch");
+        assert.deepEqual(Object.keys(servers[1]?.env ?? {}), ["TOKEN"]);
+        assert.equal(servers[2]?.transport, "http");
+    });
+});
+
+describe("parseYamlConfig: Continue", () => {
+    it("reads mcpServers as a list of named entries", () => {
+        const text = `
+name: My config
+mcpServers:
+  - name: sqlite
+    command: uvx
+    args: [mcp-server-sqlite, --db-path, /tmp/test.db]
+  - name: docs
+    type: sse
+    url: https://docs.example.com/sse
+`;
+        const servers = parseYamlConfig(text, "~/.continue/config.yaml");
+        assert.deepEqual(
+            servers.map((server) => [server.id, server.transport]),
+            [
+                ["~/.continue/config.yaml#sqlite", "stdio"],
+                ["~/.continue/config.yaml#docs", "sse"],
+            ],
+        );
+    });
+
+    it("explains what is wrong", () => {
+        assert.throws(() => parseYamlConfig("mcpServers:\n  - command: uvx\n", "c.yaml"), /mcpServers\[0\]\.name/);
+        assert.throws(() => parseYamlConfig("mcpServers: [\n", "c.yaml"), /invalid YAML/);
+        assert.throws(() => parseYamlConfig("models: []\n", "c.yaml"), NoServersError);
     });
 });
