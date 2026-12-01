@@ -1,19 +1,33 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { buildSnapshot, NoServersError, parseConfig, type Server, type Snapshot } from "@mandatix/core";
+import {
+    auditSettings,
+    buildSnapshot,
+    NoServersError,
+    parseConfig,
+    parseYamlConfig,
+    type Server,
+    type SettingsFormat,
+    type Snapshot,
+    type Violation,
+} from "@mandatix/core";
 
 export interface ClientConfig {
     client: string;
+    // A file, or a folder whose .json / .yaml files are each read.
     file: string;
-    // General settings files may have no MCP section at all; that's not an error.
-    optional: boolean;
+    // How to read MCP servers from it, if it can hold any.
+    servers: "json" | "yaml" | "none";
+    // Which permission switches to check in this file, if any.
+    settings: SettingsFormat | null;
 }
 
 export interface MachineScan {
     snapshot: Snapshot;
-    found: { client: string; source: string; servers: number }[];
+    findings: Violation[];
+    found: { client: string; source: string; servers: number; audited: boolean }[];
 }
 
 interface Environment {
@@ -23,34 +37,59 @@ interface Environment {
     xdgConfig: string | undefined;
 }
 
+const clineExtension = path.join("globalStorage", "saoudrizwan.claude-dev", "settings", "cline_mcp_settings.json");
+
 // Where each client keeps its per-user config. Paths come from each client's docs.
 export function listClientConfigs(env: Environment): ClientConfig[] {
     const { home } = env;
     const appConfig = appConfigDir(env);
+    const vscodeUser = path.join(appConfig, "Code", "User");
+    const zedConfig = env.platform === "win32" ? path.join(appConfig, "Zed") : path.join(xdgConfigDir(env), "zed");
+    const json = (client: string, file: string, settings: SettingsFormat | null = null): ClientConfig => ({
+        client,
+        file,
+        servers: "json",
+        settings,
+    });
     return [
-        { client: "Claude Code", file: path.join(home, ".claude.json"), optional: true },
+        json("Claude Code", path.join(home, ".claude.json")),
         {
-            client: "Claude Desktop",
-            file: path.join(appConfig, "Claude", "claude_desktop_config.json"),
-            optional: true,
+            client: "Claude Code",
+            file: path.join(home, ".claude", "settings.json"),
+            servers: "none",
+            settings: "claude",
         },
-        { client: "Cursor", file: path.join(home, ".cursor", "mcp.json"), optional: false },
-        { client: "VS Code", file: path.join(appConfig, "Code", "User", "mcp.json"), optional: false },
-        { client: "VS Code", file: path.join(appConfig, "Code", "User", "settings.json"), optional: true },
-        { client: "Windsurf", file: path.join(home, ".codeium", "windsurf", "mcp_config.json"), optional: false },
-        { client: "Gemini CLI", file: path.join(home, ".gemini", "settings.json"), optional: true },
+        json("Claude Desktop", path.join(appConfig, "Claude", "claude_desktop_config.json")),
+        json("Cursor", path.join(home, ".cursor", "mcp.json")),
+        json("VS Code", path.join(vscodeUser, "mcp.json")),
+        json("VS Code", path.join(vscodeUser, "settings.json"), "vscode"),
+        json("Cline", path.join(vscodeUser, clineExtension), "cline"),
+        json("Cline CLI", path.join(home, ".cline", "data", "settings", "cline_mcp_settings.json"), "cline"),
+        json("Windsurf", path.join(home, ".codeium", "windsurf", "mcp_config.json")),
+        json("Zed", path.join(zedConfig, "settings.json")),
+        { client: "Continue", file: path.join(home, ".continue", "config.yaml"), servers: "yaml", settings: null },
+        { client: "Continue", file: path.join(home, ".continue", "mcpServers"), servers: "yaml", settings: null },
+        json("JetBrains Junie", path.join(home, ".junie", "mcp", "mcp.json")),
+        json("Kiro", path.join(home, ".kiro", "settings", "mcp.json")),
+        json("Amazon Q", path.join(home, ".aws", "amazonq", "mcp.json")),
+        json("Gemini CLI", path.join(home, ".gemini", "settings.json")),
+        { client: "Codex", file: path.join(home, ".codex", "config.toml"), servers: "none", settings: "codex" },
     ];
 }
 
-function appConfigDir({ home, platform, appData, xdgConfig }: Environment): string {
-    switch (platform) {
+function appConfigDir(env: Environment): string {
+    switch (env.platform) {
         case "win32":
-            return appData ?? path.join(home, "AppData", "Roaming");
+            return env.appData ?? path.join(env.home, "AppData", "Roaming");
         case "darwin":
-            return path.join(home, "Library", "Application Support");
+            return path.join(env.home, "Library", "Application Support");
         default:
-            return xdgConfig ?? path.join(home, ".config");
+            return xdgConfigDir(env);
     }
+}
+
+function xdgConfigDir({ home, xdgConfig }: Environment): string {
+    return xdgConfig ?? path.join(home, ".config");
 }
 
 export function currentEnvironment(): Environment {
@@ -71,20 +110,41 @@ export function displayPath(file: string, home: string): string {
 
 export function scanMachine(env: Environment): MachineScan {
     const servers: Server[] = [];
+    const findings: Violation[] = [];
     const found: MachineScan["found"] = [];
-    for (const config of listClientConfigs(env)) {
+    for (const config of listClientConfigs(env).flatMap(expandFolder)) {
         if (!existsSync(config.file)) {
             continue;
         }
         const source = displayPath(config.file, env.home);
-        const parsed = readClientConfig(config, source);
-        if (parsed.length === 0) {
+        const text = readFileSync(config.file, "utf8");
+        const parsed = readClientServers(config, text, source);
+        const audited = config.settings !== null;
+        if (config.settings) {
+            findings.push(...auditSettings(text, source, config.settings));
+        }
+        if (parsed.length === 0 && !audited) {
             continue;
         }
         servers.push(...parsed.map((server) => hideHome(server, env.home)));
-        found.push({ client: config.client, source, servers: parsed.length });
+        found.push({ client: config.client, source, servers: parsed.length, audited });
     }
-    return { snapshot: buildSnapshot(servers), found };
+    return { snapshot: buildSnapshot(servers), findings, found };
+}
+
+// Continue reads one file per server from ~/.continue/mcpServers, in YAML or JSON.
+function expandFolder(config: ClientConfig): ClientConfig[] {
+    if (!existsSync(config.file) || !statSync(config.file).isDirectory()) {
+        return [config];
+    }
+    return readdirSync(config.file)
+        .filter((name) => /\.(ya?ml|json)$/i.test(name))
+        .sort()
+        .map((name) => ({
+            ...config,
+            file: path.join(config.file, name),
+            servers: name.toLowerCase().endsWith(".json") ? "json" : "yaml",
+        }));
 }
 
 // Local commands often point into the user's home ("C:\Users\me\...\python.exe").
@@ -103,11 +163,16 @@ function escapeRegex(value: string): string {
     return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function readClientConfig(config: ClientConfig, source: string): Server[] {
+// A file with no MCP section (a fresh "{}" or a settings file) is skipped; a file that
+// doesn't parse still fails loudly, because a broken config is worth knowing about.
+function readClientServers(config: ClientConfig, text: string, source: string): Server[] {
+    if (config.servers === "none") {
+        return [];
+    }
     try {
-        return parseConfig(readFileSync(config.file, "utf8"), source);
+        return config.servers === "yaml" ? parseYamlConfig(text, source) : parseConfig(text, source);
     } catch (error) {
-        if (config.optional && error instanceof NoServersError) {
+        if (error instanceof NoServersError) {
             return [];
         }
         throw error;

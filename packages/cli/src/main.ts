@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import {
+    applyIgnores,
     buildReport,
     defaultPolicy,
     diffSnapshots,
@@ -14,9 +15,11 @@ import {
     type Policy,
     type Report,
     type Snapshot,
+    type Violation,
+    withoutFingerprints,
 } from "@mandatix/core";
 
-import { formatChange, formatSummary, formatViolation } from "./format.ts";
+import { formatChange, formatIgnored, formatSummary, formatViolation } from "./format.ts";
 import { currentEnvironment, scanMachine } from "./machine.ts";
 import { findConfigs, readAtRef, readWorkingTree } from "./sources.ts";
 
@@ -31,6 +34,7 @@ options:
   --repo <name>      repo name stamped on the report
   --json             print the redacted report instead of text
   --report <file>    also write the redacted report to a file
+  --no-fingerprint   print REDACTED with no hash; rotated secrets no longer show as changes
 `;
 
 const defaultPolicyFile = ".mcp-guard.yml";
@@ -46,31 +50,39 @@ function loadPolicy(file: string | undefined): Policy {
 
 interface Target {
     snapshot: Snapshot;
+    findings: Violation[];
     header: string[];
 }
 
 function readRepoTarget(files: string[]): Target {
     const snapshot = readWorkingTree(files);
-    return { snapshot, header: [`[*] ${files.length} config file(s), ${snapshot.servers.length} server(s)`] };
+    const header = [`[*] ${files.length} config file(s), ${snapshot.servers.length} server(s)`];
+    return { snapshot, findings: [], header };
 }
 
 function readMachineTarget(): Target {
-    const { snapshot, found } = scanMachine(currentEnvironment());
+    const { snapshot, findings, found } = scanMachine(currentEnvironment());
     if (found.length === 0) {
-        return { snapshot, header: ["[*] no MCP servers configured for this user"] };
+        return { snapshot, findings, header: ["[*] no MCP servers or agent settings found for this user"] };
     }
     const clientWidth = Math.max(...found.map((entry) => entry.client.length));
     const sourceWidth = Math.max(...found.map((entry) => entry.source.length));
-    const header = found.map(
-        (entry) =>
-            `[*] ${entry.client.padEnd(clientWidth)}  ${entry.source.padEnd(sourceWidth)}  ${entry.servers} server(s)`,
-    );
-    return { snapshot, header };
+    const header = found.map((entry) => {
+        const detail = entry.servers > 0 ? `${entry.servers} server(s)` : "permissions checked";
+        return `[*] ${entry.client.padEnd(clientWidth)}  ${entry.source.padEnd(sourceWidth)}  ${detail}`;
+    });
+    return { snapshot, findings, header };
 }
 
 function printText(report: Report, header: string[], failed: boolean): void {
-    const { changes, violations } = report;
-    for (const line of [...header, ...changes.map(formatChange), ...violations.map(formatViolation)]) {
+    const { changes, violations, ignored } = report;
+    const lines = [
+        ...header,
+        ...changes.map(formatChange),
+        ...violations.map(formatViolation),
+        ...ignored.map(formatIgnored),
+    ];
+    for (const line of lines) {
         process.stdout.write(`${line}\n`);
     }
     process.stdout.write(`${formatSummary(changes, violations, failed)}\n`);
@@ -80,6 +92,7 @@ function run(argv: string[]): number {
     const { values, positionals } = parseArgs({
         args: argv,
         allowPositionals: true,
+        allowNegative: true,
         options: {
             base: { type: "string" },
             policy: { type: "string" },
@@ -87,6 +100,7 @@ function run(argv: string[]): number {
             report: { type: "string" },
             json: { type: "boolean", default: false },
             machine: { type: "boolean", default: false },
+            fingerprint: { type: "boolean", default: true },
             help: { type: "boolean", short: "h", default: false },
         },
     });
@@ -110,12 +124,17 @@ function run(argv: string[]): number {
 
     const files = explicitFiles.length > 0 ? explicitFiles : findConfigs();
     const policy = loadPolicy(values.policy);
-    const { snapshot, header } = values.machine ? readMachineTarget() : readRepoTarget(files);
-    const changes: Change[] = values.base ? diffSnapshots(readAtRef(values.base, files), snapshot) : [];
-    const violations = evaluatePolicy(snapshot, policy);
+    const target = values.machine ? readMachineTarget() : readRepoTarget(files);
+    const present = (snapshot: Snapshot): Snapshot =>
+        values.fingerprint ? snapshot : { servers: snapshot.servers.map(withoutFingerprints) };
+    const snapshot = present(target.snapshot);
+    const changes: Change[] = values.base ? diffSnapshots(present(readAtRef(values.base, files)), snapshot) : [];
+    const today = new Date().toISOString().slice(0, 10);
+    const found = [...evaluatePolicy(snapshot, policy), ...target.findings];
+    const { violations, ignored } = applyIgnores(found, policy.ignore, today);
     const failed = shouldFail(changes, violations, policy.failOn);
     const repo = values.repo ?? (values.machine ? "machine" : "local");
-    const report = buildReport(repo, values.base ?? "working-tree", snapshot, changes, violations);
+    const report = buildReport(repo, values.base ?? "working-tree", snapshot, changes, violations, ignored);
     const json = `${JSON.stringify(report, null, 2)}\n`;
 
     if (values.report) {
@@ -124,7 +143,7 @@ function run(argv: string[]): number {
     if (values.json) {
         process.stdout.write(json);
     } else {
-        printText(report, header, failed);
+        printText(report, target.header, failed);
     }
     return failed ? exitFailed : exitOk;
 }

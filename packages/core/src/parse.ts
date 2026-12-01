@@ -1,3 +1,5 @@
+import { parse as parseYaml } from "yaml";
+
 import { ConfigParseError, NoServersError } from "./errors.ts";
 import { stripJsonc } from "./jsonc.ts";
 import { inferPackage, parseImageRef, parseNpmSpec, parsePypiSpec } from "./packages.ts";
@@ -7,14 +9,43 @@ import type { PackageRef, Server, Snapshot, Transport } from "./types.ts";
 type Json = Record<string, unknown>;
 
 // Accepts every shape we've seen in the wild:
-//   { "mcpServers": {...} }            Claude Desktop, Cursor, Windsurf, Gemini CLI, Claude Code
+//   { "mcpServers": {...} }            Claude Desktop, Cursor, Windsurf, Gemini CLI, Claude Code,
+//                                      Cline, Junie, Kiro, Amazon Q
 //   { "servers": {...} }               VS Code mcp.json
 //   { "mcp": { "servers": {...} } }    VS Code settings.json
+//   { "context_servers": {...} }       Zed settings.json
 //   { "projects": { "<path>": { "mcpServers": {...} } } }   Claude Code's per-project servers
 //   server.json with "packages" and/or "remotes"            MCP registry manifests
 // Everything returned is already redacted.
 export function parseConfig(text: string, source: string): Server[] {
-    const root = parseJson(text, source);
+    return readServers(parseJson(text, source), source);
+}
+
+// Continue keeps its config in YAML, with mcpServers as a list of { name, command, ... }.
+export function parseYamlConfig(text: string, source: string): Server[] {
+    let parsed: unknown;
+    try {
+        parsed = parseYaml(text);
+    } catch (error) {
+        throw new ConfigParseError(`${source}: invalid YAML (${(error as Error).message.split("\n")[0]})`);
+    }
+    if (!isObject(parsed)) {
+        throw new NoServersError(`${source}: no mcpServers found`);
+    }
+    if (!Array.isArray(parsed.mcpServers)) {
+        return readServers(parsed, source);
+    }
+    const named = parsed.mcpServers.map((entry, index) => {
+        const name = isObject(entry) ? entry.name : undefined;
+        if (typeof name !== "string" || !name) {
+            throw new ConfigParseError(`${source}: mcpServers[${index}].name is required`);
+        }
+        return [name, entry] as const;
+    });
+    return readServers({ mcpServers: Object.fromEntries(named) }, source);
+}
+
+function readServers(root: Json, source: string): Server[] {
     const serverMaps = findServerMaps(root);
     if (serverMaps.length > 0) {
         return serverMaps.flatMap(([prefix, servers]) =>
@@ -24,7 +55,7 @@ export function parseConfig(text: string, source: string): Server[] {
     if (Array.isArray(root.packages) || Array.isArray(root.remotes)) {
         return readManifest(source, root);
     }
-    throw new NoServersError(`${source}: expected "mcpServers", "servers", "packages" or "remotes"`);
+    throw new NoServersError(`${source}: expected "mcpServers", "servers", "context_servers", "packages" or "remotes"`);
 }
 
 // Returns [name prefix, server map] pairs. Project servers are prefixed with the
@@ -37,6 +68,9 @@ function findServerMaps(root: Json): [string, Json][] {
             maps.push(["", candidate]);
         }
     }
+    if (isObject(root.context_servers)) {
+        maps.push(["", zedServers(root.context_servers)]);
+    }
     if (!isObject(root.projects)) {
         return maps;
     }
@@ -46,6 +80,25 @@ function findServerMaps(root: Json): [string, Json][] {
         }
     }
     return maps;
+}
+
+// Zed writes either { "command": "npx", "args": [...] } or the older
+// { "command": { "path": "npx", "args": [...] } }. Servers installed as Zed extensions
+// have neither a command nor a url here; the extension launches them, so they're skipped.
+function zedServers(servers: Json): Json {
+    const normalized: Json = {};
+    for (const [name, raw] of Object.entries(servers)) {
+        if (!isObject(raw)) {
+            continue;
+        }
+        if (isObject(raw.command)) {
+            const { path, args, env } = raw.command;
+            normalized[name] = { ...raw, command: path, args, env };
+        } else if (raw.command !== undefined || raw.url !== undefined) {
+            normalized[name] = raw;
+        }
+    }
+    return normalized;
 }
 
 function projectName(projectPath: string): string {

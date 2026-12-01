@@ -58,6 +58,7 @@ packages/core/src
   diff.ts      Snapshot × Snapshot → Change[]
   policy.ts    .mcp-guard.yml parsing and Snapshot → Violation[]
   report.ts    the JSON report shape and its validator
+  settings.ts  agent permission checks for Claude Code, VS Code and Codex settings
 packages/cli/src
   main.ts      flags, exit codes, output
   machine.ts   per-user client configs for scan --machine
